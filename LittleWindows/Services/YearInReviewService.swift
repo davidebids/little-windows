@@ -48,14 +48,18 @@ struct YearInReview: Sendable {
     struct Metric: Sendable, Equatable {
         let value: String
         let label: String
+        let count: Int?
 
         init(_ value: String, _ label: String) {
             self.value = value
             self.label = label
+            self.count = nil
         }
 
         init(_ count: Int, _ label: String) {
-            self.init(count.formatted(), label)
+            self.value = count.formatted()
+            self.label = label
+            self.count = count
         }
     }
 

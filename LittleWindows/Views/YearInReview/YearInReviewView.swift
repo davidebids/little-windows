@@ -185,7 +185,7 @@ private struct YearInReviewStories: View {
             TabView(selection: $selection) {
                 intro.tag(0)
                 ForEach(Array(review.stories.enumerated()), id: \.element.id) { index, story in
-                    storyPage(story).tag(index + 1)
+                    storyPage(story, pageIndex: index + 1).tag(index + 1)
                 }
                 finale.tag(lastPage)
             }
@@ -208,10 +208,9 @@ private struct YearInReviewStories: View {
     }
 
     private var intro: some View {
-        page {
-            ReviewWindow(icon: "sparkle", palette: .plum)
+        page(0) { motion in
+            ReviewMovingWindow(icon: "sparkle", palette: .plum, gesture: .twirl, motion: motion)
                 .frame(width: 170, height: 190)
-                .accessibilityHidden(true)
             VStack(spacing: 8) {
                 Text("\(review.period.year.formatted(.number.grouping(.never))) with \(profileName)")
                     .font(.headline)
@@ -223,61 +222,68 @@ private struct YearInReviewStories: View {
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.75))
             }
+            .reviewReveal(motion, after: 0.08)
             VStack(spacing: 12) {
-                ReviewMonthWindows(days: review.daysByMonth, monthLabels: review.period.calendar.shortMonthSymbols)
+                ReviewMonthWindows(days: review.daysByMonth, monthLabels: review.period.calendar.shortMonthSymbols, motion: motion)
                 Text("\(review.loggedDays.formatted()) \(review.loggedDays == 1 ? "day" : "days") captured")
                     .font(.subheadline.weight(.semibold))
             }
+            .reviewReveal(motion, after: 0.35)
         }
     }
 
-    private func storyPage(_ story: YearInReview.Story) -> some View {
+    private func storyPage(_ story: YearInReview.Story, pageIndex: Int) -> some View {
         let artwork = story.id.artwork
         let theme = artwork.palette
-        return page {
-            ReviewWindow(icon: artwork.icon, palette: theme)
+        return page(pageIndex) { motion in
+            ReviewMovingWindow(icon: artwork.icon, palette: theme, gesture: story.id.gesture, motion: motion)
                 .frame(width: 140, height: 156)
-                .accessibilityHidden(true)
             VStack(spacing: 8) {
                 Text(artwork.title)
                     .font(.system(.largeTitle, design: .serif, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
-                Text(story.hero.value)
+                    .reviewReveal(motion, after: 0.05)
+                Text(story.hero.count.map { motion.tally($0).formatted() } ?? story.hero.value)
                     .font(.system(size: heroSize, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.45)
                     .foregroundStyle(theme.accent)
                     .accessibilityHidden(true)
+                    .reviewReveal(motion, after: 0.16)
                 Text(story.hero.label)
                     .font(.title3.weight(.semibold))
                     .accessibilityLabel("\(story.hero.value), \(story.hero.label)")
+                    .reviewReveal(motion, after: 0.22)
             }
             if let detail = story.detail {
                 Text(detail)
                     .font(.body)
                     .foregroundStyle(.white.opacity(0.86))
+                    .reviewReveal(motion, after: 0.31)
             }
             Text(artwork.punchline)
                 .font(.system(.subheadline, design: .serif).italic().weight(.semibold))
                 .foregroundStyle(theme.accent)
+                .reviewReveal(motion, after: 0.42)
             if !story.metrics.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(story.metrics.enumerated()), id: \.offset) { _, metric in
+                    ForEach(Array(story.metrics.enumerated()), id: \.offset) { index, metric in
                         ReviewMetricRow(metric: metric, accent: theme.accent, showsTitleFirst: story.id == .milestones)
+                            .reviewReveal(motion, after: 0.52 + Double(index) * 0.06)
                     }
                 }
                 .padding(.horizontal, 14)
                 .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+                .opacity(motion.reveal(after: 0.37))
             }
         }
     }
 
     private var finale: some View {
-        page {
-            ReviewWindow(icon: "heart.fill", palette: .berry)
+        page(lastPage) { motion in
+            ReviewMovingWindow(icon: "heart.fill", palette: .berry, gesture: .bounce, motion: motion)
                 .frame(width: 108, height: 120)
-                .accessibilityHidden(true)
             VStack(spacing: 8) {
                 Text("Look how it all added up")
                     .font(.system(.largeTitle, design: .serif, weight: .bold))
@@ -289,13 +295,16 @@ private struct YearInReviewStories: View {
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.75))
             }
+            .reviewReveal(motion, after: 0.08)
             VStack(spacing: 0) {
-                ForEach(review.highlights, id: \.label) { metric in
+                ForEach(Array(review.highlights.enumerated()), id: \.element.label) { index, metric in
                     ReviewMetricRow(metric: metric, accent: ReviewPalette.berry.accent)
+                        .reviewReveal(motion, after: 0.24 + Double(index) * 0.08)
                 }
             }
             .padding(.horizontal, 14)
             .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+            .opacity(motion.reveal(after: 0.16))
             if let shareImage {
                 ShareLink(item: shareImage, preview: SharePreview("Your year in care")) {
                     Label("Share recap card", systemImage: "square.and.arrow.up")
@@ -303,23 +312,27 @@ private struct YearInReviewStories: View {
                         .padding(.vertical, 9)
                 }
                 .tint(ReviewPalette.berry.accent)
+                .reviewReveal(motion, after: 0.65)
             }
         }
     }
 
-    private func page<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let pageContent = content()
-        return GeometryReader { geometry in
-            ScrollView {
-                VStack(spacing: 18) { pageContent }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: geometry.size.height)
-                    .frame(maxWidth: .infinity)
+    private func page<Content: View>(
+        _ index: Int, @ViewBuilder content: @escaping (ReviewMotionFrame) -> Content
+    ) -> some View {
+        ReviewPageEntrance(isSelected: selection == index) { motion in
+            GeometryReader { geometry in
+                ScrollView {
+                    VStack(spacing: 18) { content(motion) }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: geometry.size.height)
+                        .frame(maxWidth: .infinity)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -359,6 +372,138 @@ private struct YearInReviewStories: View {
     private func move(to page: Int) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
             selection = page
+        }
+    }
+}
+
+private struct ReviewMotionFrame {
+    static let duration: TimeInterval = 1.25
+    static let settled = Self(elapsed: duration)
+
+    let elapsed: TimeInterval
+
+    func progress(after delay: TimeInterval = 0, over length: TimeInterval) -> Double {
+        min(1, max(0, (elapsed - delay) / length))
+    }
+
+    func reveal(after delay: TimeInterval = 0) -> Double {
+        let remaining = 1 - progress(after: delay, over: 0.38)
+        return 1 - remaining * remaining * remaining
+    }
+
+    func tally(_ count: Int) -> Int {
+        let progress = progress(after: 0.16, over: 0.72)
+        guard progress < 1 else { return count }
+        let eased = progress * progress * (3 - 2 * progress)
+        return Int((Double(count) * eased).rounded(.down))
+    }
+}
+
+private struct ReviewPageEntrance<Content: View>: View {
+    private enum Playback {
+        case ready, playing(ContinuousClock.Instant), finished
+
+        var isPlaying: Bool {
+            if case .playing = self { return true }
+            return false
+        }
+
+        var frame: ReviewMotionFrame {
+            switch self {
+            case .ready: return .init(elapsed: 0)
+            case .playing(let start):
+                let time = start.duration(to: .now).components
+                return .init(elapsed: Double(time.seconds) + Double(time.attoseconds) / 1e18)
+            case .finished: return .settled
+            }
+        }
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var playback = Playback.ready
+
+    let isSelected: Bool
+    @ViewBuilder let content: (ReviewMotionFrame) -> Content
+
+    private var playsEntrance: Bool { isSelected && !reduceMotion }
+
+    var body: some View {
+        let current = playsEntrance ? playback : .finished
+        TimelineView(.animation(paused: !current.isPlaying)) { _ in
+            content(current.frame)
+        }
+        .task(id: playsEntrance) {
+            guard playsEntrance else {
+                playback = .ready
+                return
+            }
+            playback = .playing(.now)
+            do {
+                try await Task.sleep(for: .seconds(ReviewMotionFrame.duration))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            playback = .finished
+        }
+    }
+}
+
+private extension View {
+    func reviewReveal(_ motion: ReviewMotionFrame, after delay: TimeInterval) -> some View {
+        let progress = motion.reveal(after: delay)
+        return opacity(progress)
+            .offset(y: (1 - progress) * 10)
+    }
+}
+
+private enum ReviewArtworkGesture {
+    case float, bounce, sway, twirl
+}
+
+private struct ReviewMovingWindow: View {
+    let icon: String
+    let palette: ReviewPalette
+    let gesture: ReviewArtworkGesture
+    let motion: ReviewMotionFrame
+
+    var body: some View {
+        let reveal = motion.reveal()
+        let phase = motion.progress(after: 0.02, over: 0.85)
+        let pulse = sin(.pi * phase)
+        let sway = sin(2 * .pi * phase) * (1 - phase)
+
+        ReviewWindow(icon: icon, palette: palette)
+            .rotationEffect(.degrees(rotation(sway: sway, reveal: reveal)))
+            .scaleEffect(0.78 + 0.22 * reveal + pulse * (gesture == .bounce ? 0.13 : 0.045))
+            .offset(y: (1 - reveal) * 14 - pulse * (gesture == .float ? 12 : 6))
+            .opacity(reveal)
+            .overlay {
+                GeometryReader { geometry in
+                    let flight = motion.progress(after: 0.19, over: 0.68)
+                    ForEach(0..<3) { index in
+                        let angle = Double(index) * 1.8 - 0.8
+                        let radius = geometry.size.width * (0.28 + 0.30 * flight)
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 11 + Double(index) * 2, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .rotationEffect(.degrees(flight * 55))
+                            .scaleEffect(0.7 + flight * 0.5)
+                            .opacity(sin(.pi * flight) * 0.86)
+                            .position(x: geometry.size.width / 2 + cos(angle) * radius,
+                                      y: geometry.size.height / 2 + sin(angle) * radius)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private func rotation(sway: Double, reveal: Double) -> Double {
+        switch gesture {
+        case .float: return -4 * (1 - reveal)
+        case .bounce: return sway * 7
+        case .sway: return sway * 22
+        case .twirl: return -24 * (1 - reveal) + sway * 11
         }
     }
 }
@@ -420,6 +565,7 @@ private struct ReviewMetricRow: View {
 private struct ReviewMonthWindows: View {
     let days: [Int]
     let monthLabels: [String]
+    let motion: ReviewMotionFrame
 
     private var accent: Color { ReviewPalette.plum.accent }
 
@@ -436,6 +582,8 @@ private struct ReviewMonthWindows: View {
                                     .strokeBorder(accent.opacity(0.7), lineWidth: 1)
                             }
                         }
+                        .scaleEffect(0.65 + 0.35 * motion.reveal(after: 0.25 + Double(index) * 0.04))
+                        .opacity(motion.reveal(after: 0.25 + Double(index) * 0.04))
                 }
             }
             HStack {
@@ -585,6 +733,15 @@ private struct ReviewPalette {
 }
 
 private extension YearInReview.Story.Kind {
+    var gesture: ReviewArtworkGesture {
+        switch self {
+        case .sleep, .naps, .rest: .float
+        case .night, .books, .walks, .grooming: .sway
+        case .foodEncore, .diaperPeak, .milestones: .twirl
+        default: .bounce
+        }
+    }
+
     var artwork: (title: String, punchline: String, icon: String, palette: ReviewPalette) {
         switch self {
         case .sleep:
