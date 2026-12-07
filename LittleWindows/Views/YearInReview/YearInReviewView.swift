@@ -37,7 +37,7 @@ struct YearInReviewEntry: View {
                         Text(period.year.formatted(.number.grouping(.never)))
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(ReviewPalette.plum.accent)
-                        Text("Your year in care")
+                        Text("Little Things, Big Year")
                             .font(.headline)
                         Text("See \(profile.name)’s highlights")
                             .font(.subheadline)
