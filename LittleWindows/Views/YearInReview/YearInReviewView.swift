@@ -54,6 +54,7 @@ struct YearInReviewEntry: View {
                     ReviewBackdrop(palette: .plum)
                 }
                 .clipShape(.rect(cornerRadius: 20))
+                .contentShape(.rect(cornerRadius: 20))
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
@@ -109,7 +110,7 @@ private struct YearInReviewPresentation: View {
         }
         .preferredColorScheme(.dark)
         .task(id: loadAttempt) {
-            guard let period = YearInReviewPeriod.active() else {
+            guard let period = YearInReviewPeriod.activeForPresentation() else {
                 result = .success(nil)
                 return
             }
@@ -150,11 +151,16 @@ private struct YearInReviewStories: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = 0
-    @State private var shareImage: ReviewShareImage?
+    @State private var shareContent: ShareContent?
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize = 75.0
 
     let review: YearInReview
     let profileName: String
+
+    private enum ShareContent {
+        case image(ReviewShareImage, thumbnail: Image)
+        case text(String)
+    }
 
     private var lastPage: Int { review.stories.count + 1 }
 
@@ -178,6 +184,18 @@ private struct YearInReviewStories: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Story \(selection + 1) of \(lastPage + 1)")
+                if selection < lastPage {
+                    Button {
+                        move(to: lastPage)
+                    } label: {
+                        Text("Summary")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("yearInReviewSummary")
+                }
                 ReviewCloseButton { dismiss() }
             }
             .padding(.horizontal, 22)
@@ -199,11 +217,15 @@ private struct YearInReviewStories: View {
         .foregroundStyle(.white)
         .background { ReviewBackdrop(palette: palette).ignoresSafeArea() }
         .task(id: selection) {
-            guard selection == lastPage, shareImage == nil else { return }
+            guard selection == lastPage, shareContent == nil else { return }
             let card = ReviewShareCard(period: review.period, highlights: review.highlights)
             let renderer = ImageRenderer(content: card.dynamicTypeSize(.medium))
             renderer.scale = 3
-            shareImage = renderer.uiImage?.pngData().map(ReviewShareImage.init)
+            if let image = renderer.uiImage, let png = image.pngData() {
+                shareContent = .image(ReviewShareImage(data: png), thumbnail: Image(uiImage: image))
+            } else {
+                shareContent = .text(review.shareText)
+            }
         }
     }
 
@@ -305,16 +327,38 @@ private struct YearInReviewStories: View {
             .padding(.horizontal, 14)
             .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
             .opacity(motion.reveal(after: 0.16))
-            if let shareImage {
-                ShareLink(item: shareImage, preview: SharePreview("Your year in care")) {
-                    Label("Share recap card", systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.vertical, 9)
-                }
-                .tint(ReviewPalette.berry.accent)
+            shareAction
                 .reviewReveal(motion, after: 0.65)
-            }
         }
+    }
+
+    @ViewBuilder private var shareAction: some View {
+        switch shareContent {
+        case .image(let image, let thumbnail):
+            ShareLink(item: image, preview: SharePreview("Little Things, Big Year", image: thumbnail)) {
+                shareLabel
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("yearInReviewShare")
+        case .text(let text):
+            ShareLink(item: text) { shareLabel }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("yearInReviewShare")
+        case nil:
+            ProgressView()
+                .tint(ReviewPalette.berry.accent)
+                .frame(height: 44)
+                .accessibilityLabel("Preparing recap to share")
+        }
+    }
+
+    private var shareLabel: some View {
+        Label("Share recap", systemImage: "square.and.arrow.up")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(ReviewPalette.berry.accent)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private func page<Content: View>(
@@ -334,6 +378,7 @@ private struct YearInReviewStories: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
+        .accessibilityHidden(selection != index)
     }
 
     private var navigation: some View {
@@ -348,6 +393,7 @@ private struct YearInReviewStories: View {
                         .background(.white.opacity(0.12), in: Circle())
                 }
                 .accessibilityLabel("Previous story")
+                .accessibilityIdentifier("yearInReviewPrevious")
             }
 
             Button {
@@ -364,6 +410,7 @@ private struct YearInReviewStories: View {
                     .foregroundStyle(palette.background)
                     .background(palette.accent, in: Capsule())
             }
+            .accessibilityIdentifier("yearInReviewAdvance")
         }
         .buttonStyle(.plain)
         .frame(maxWidth: 460)
@@ -521,6 +568,7 @@ private struct ReviewCloseButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Close year in review")
+        .accessibilityIdentifier("yearInReviewClose")
     }
 }
 

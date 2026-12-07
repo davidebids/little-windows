@@ -1096,7 +1096,7 @@ struct TodayView: View {
                 .listSectionSpacing(0)
 
                 if let profile, profile.profileType != .adult,
-                   let period = YearInReviewPeriod.active(at: displayDate) {
+                   let period = YearInReviewPeriod.activeForPresentation(at: displayDate) {
                     YearInReviewEntry(profile: profile, period: period)
                         .id(profile.id)
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 10, trailing: 0))

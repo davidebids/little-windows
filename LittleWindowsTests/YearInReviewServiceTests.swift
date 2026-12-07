@@ -186,6 +186,35 @@ final class YearInReviewServiceTests: XCTestCase {
         XCTAssertEqual(review.stories[2].metrics, [.init("2h", "Longest timed rest")])
     }
 
+    func testShareTextUsesSpecificTotalsAndOmitsMilestoneTitles() throws {
+        let reviewPeriod = try XCTUnwrap(period(at: date(12, 7)))
+        let bath = event(.activity, at: date(7, 4))
+        bath.activityType = .bath
+        let tummyTime = event(.activity, at: date(7, 4, hour: 1))
+        tummyTime.activityType = .tummyTime
+        let milestone = MilestoneEntry(profileID: profileID, title: "First steps", date: date(8, 3))
+
+        let review = try XCTUnwrap(YearInReviewService.makeReview(
+            profileID: profileID, profile: .child, period: reviewPeriod, events: [bath, tummyTime], milestones: [milestone]
+        ))
+        XCTAssertTrue(review.highlights.contains(.init(1, "Baths")))
+        XCTAssertTrue(review.highlights.contains(.init(1, "Tummy time sessions")))
+        XCTAssertTrue(review.shareText.contains("2026 in little things"))
+        XCTAssertTrue(review.shareText.contains("Milestones · 1"))
+        XCTAssertFalse(review.shareText.contains(milestone.title))
+    }
+
+    func testLastNightDurationIsClippedToTheReviewedYear() throws {
+        let reviewPeriod = try XCTUnwrap(period(at: date(1, 2, year: 2027)))
+        let overnight = event(.sleep, at: date(12, 31, hour: 21), until: date(1, 1, year: 2027, hour: 7))
+        overnight.sleepKind = .nightSleep
+        let review = try XCTUnwrap(YearInReviewService.makeReview(
+            profileID: profileID, profile: .child, period: reviewPeriod, events: [overnight], milestones: []
+        ))
+        XCTAssertEqual(review.stories.first?.hero, .init("3h", "Longest logged night sleep"))
+        XCTAssertNil(review.stories.first?.detail)
+    }
+
     private func event(_ type: EventType, at start: Date, until end: Date? = nil) -> CareEvent {
         CareEvent(profileID: profileID, type: type, startDate: start, endDate: end)
     }

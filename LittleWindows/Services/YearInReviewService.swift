@@ -24,6 +24,22 @@ struct YearInReviewPeriod: Sendable {
         return Self(year: year, start: start, end: end, cutoff: min(now, end), calendar: calendar)
     }
 
+    static func activeForPresentation(at now: Date = Date()) -> Self? {
+        #if DEBUG && targetEnvironment(simulator)
+        if let previewDate { return active(at: previewDate) }
+        #endif
+        return active(at: now)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private static let previewDate: Date? = {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["LITTLE_WINDOWS_UI_TESTING"] == "1",
+              let value = environment["LITTLE_WINDOWS_RECAP_DATE"] else { return nil }
+        return try? Date.ISO8601FormatStyle().parse(value)
+    }()
+    #endif
+
     static var seasonalCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .autoupdatingCurrent
@@ -80,6 +96,12 @@ struct YearInReview: Sendable {
     let daysByMonth: [Int]
     let stories: [Story]
     let highlights: [Metric]
+
+    var shareText: String {
+        let heading = "\(period.year.formatted(.number.grouping(.never))) in little things"
+        return ([heading, period.coverageLabel] + highlights.map { "\($0.label) · \($0.value)" })
+            .joined(separator: "\n")
+    }
 }
 
 enum YearInReviewService {
@@ -213,7 +235,9 @@ enum YearInReviewService {
                 if let encore = ranking.first, encore.count > 1 {
                     stories.append(.init(
                         id: .foodEncore, hero: .init(encore.count, "Meals with \(encore.name)"),
-                        detail: "The most-logged food this year."
+                        detail: ranking.dropFirst().first?.count == encore.count
+                            ? "Tied for most-logged food this year."
+                            : "The most-logged food this year."
                     ))
                 }
             }
@@ -252,7 +276,7 @@ enum YearInReviewService {
                 stories.append(.init(
                     id: .diaperPeak, hero: .init(busiest.value, "Dirty or mixed diapers in one day"),
                     detail: "The record was set on \(period.label(for: busiest.key)).",
-                    metrics: [.init(messyChanges.count, "Dirty or mixed diapers all year")]
+                    metrics: [.init(messyChanges.count, "Dirty or mixed diapers logged")]
                 ))
             }
 
@@ -293,9 +317,10 @@ enum YearInReviewService {
             highlights = metrics([(napCount, "Naps"), (meals.count, "Solid meals"), (diaperEvents.count, "Diaper changes"),
                                   (nursing.count, "Nursing sessions"), (bottles, "Bottles"), (readings.count, "Story times"),
                                   (play, "Play sessions"), (pottyCount, "Potty logs"), (pumps, "Pump sessions"),
-                                  (sleep.count, "Sleep logs"), (activities.count, "Activities"), (otherFeeds, "Other feed logs")])
-            if napCount > 0 { highlights.removeAll { $0.label == "Sleep logs" } }
-            if play > 0 || !readings.isEmpty { highlights.removeAll { $0.label == "Activities" } }
+                                  (tummyTime.count, "Tummy time sessions"), (baths, "Baths"),
+                                  (nightSleep.count, "Night sleep logs"), (wakings.count, "Night wakings"),
+                                  (sleep.count - napCount - nightSleep.count - wakings.count, "Other sleep logs"),
+                                  (otherActivity, "Other activities"), (otherFeeds, "Other feed logs")])
         } else {
             let walks = grouped[.walk, default: []]
             let treats = grouped[.treat, default: []]
@@ -390,10 +415,12 @@ enum YearInReviewService {
             $0.profileID == profileID && mealIDs.contains($0.eventID)
         }, by: \.eventID)
         return meals.sorted { $0.startDate < $1.startDate }.flatMap { meal in
-            let saved = itemsByEvent[meal.id, default: []].map(\.foodNameSnapshot)
-            let names = SolidFoodSelection.deduplicatedNames(saved.isEmpty
-                ? meal.solidFoodDetails.map(\.foodName) : saved)
-            return names.isEmpty ? SolidFoodSelection.names(from: meal.foodDescription) : names
+            let saved = SolidFoodSelection.deduplicatedNames(
+                itemsByEvent[meal.id, default: []].map(\.foodNameSnapshot)
+            )
+            if !saved.isEmpty { return saved }
+            let details = SolidFoodSelection.deduplicatedNames(meal.solidFoodDetails.map(\.foodName))
+            return details.isEmpty ? SolidFoodSelection.names(from: meal.foodDescription) : details
         }
     }
 
