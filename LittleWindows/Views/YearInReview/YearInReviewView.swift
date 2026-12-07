@@ -162,7 +162,7 @@ private struct YearInReviewStories: View {
         switch selection {
         case 0: .plum
         case lastPage: .berry
-        default: review.stories[selection - 1].id.palette
+        default: review.stories[selection - 1].id.artwork.palette
         }
     }
 
@@ -232,13 +232,14 @@ private struct YearInReviewStories: View {
     }
 
     private func storyPage(_ story: YearInReview.Story) -> some View {
-        let theme = story.id.palette
+        let artwork = story.id.artwork
+        let theme = artwork.palette
         return page {
-            ReviewWindow(icon: story.id.icon, palette: theme)
+            ReviewWindow(icon: artwork.icon, palette: theme)
                 .frame(width: 140, height: 156)
                 .accessibilityHidden(true)
             VStack(spacing: 8) {
-                Text(story.id.title)
+                Text(artwork.title)
                     .font(.system(.largeTitle, design: .serif, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 Text(story.hero.value)
@@ -257,6 +258,9 @@ private struct YearInReviewStories: View {
                     .font(.body)
                     .foregroundStyle(.white.opacity(0.86))
             }
+            Text(artwork.punchline)
+                .font(.system(.subheadline, design: .serif).italic().weight(.semibold))
+                .foregroundStyle(theme.accent)
             if !story.metrics.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(story.metrics.enumerated()), id: \.offset) { _, metric in
@@ -278,6 +282,9 @@ private struct YearInReviewStories: View {
                 Text("Look how it all added up")
                     .font(.system(.largeTitle, design: .serif, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
+                Text("Roll credits. Cue the next snack.")
+                    .font(.body.italic())
+                    .foregroundStyle(ReviewPalette.berry.accent)
                 Text(review.period.coverageLabel)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.75))
@@ -569,48 +576,55 @@ private struct ReviewPalette {
     static let pine = Self(background: Color(red: 0.05, green: 0.18, blue: 0.15),
                            glow: Color(red: 0.22, green: 0.50, blue: 0.35),
                            accent: Color(red: 0.71, green: 0.93, blue: 0.63))
+    static let iris = Self(background: Color(red: 0.08, green: 0.15, blue: 0.24),
+                           glow: Color(red: 0.19, green: 0.45, blue: 0.59),
+                           accent: Color(red: 0.58, green: 0.92, blue: 0.98))
     static let berry = Self(background: Color(red: 0.23, green: 0.07, blue: 0.17),
                             glow: Color(red: 0.58, green: 0.24, blue: 0.40),
                             accent: Color(red: 1, green: 0.73, blue: 0.82))
 }
 
 private extension YearInReview.Story.Kind {
-    var title: String {
+    var artwork: (title: String, punchline: String, icon: String, palette: ReviewPalette) {
         switch self {
-        case .sleep: "Off to dreamland"
-        case .night: "The night shift"
-        case .meals: "The tiny table"
-        case .diapers: "Quick-change crew"
-        case .play: "One more story?"
-        case .walks: "The scenic route"
-        case .dogDays: "A very good dog year"
-        case .milestones: "The ones you’ll remember"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .sleep: "moon.stars.fill"
-        case .night: "moon.zzz.fill"
-        case .meals: "fork.knife"
-        case .diapers: "arrow.triangle.2.circlepath"
-        case .play: "book.fill"
-        case .walks: "pawprint.fill"
-        case .dogDays: "dog.fill"
-        case .milestones: "star.fill"
-        }
-    }
-
-    var palette: ReviewPalette {
-        switch self {
-        case .sleep: .midnight
-        case .night: .plum
-        case .meals: .marmalade
-        case .diapers: .pine
-        case .play: .berry
-        case .walks: .pine
-        case .dogDays: .marmalade
-        case .milestones: .plum
+        case .sleep:
+            ("Snooze You Can Use", "A rare win for Team Pillow.", "moon.stars.fill", .midnight)
+        case .naps:
+            ("Naps on Naps", "Tiny human. Big nap energy.", "bed.double.fill", .iris)
+        case .night:
+            ("The Midnight Shift", "The night crew would like a word with scheduling.", "moon.zzz.fill", .plum)
+        case .meals:
+            ("The Tiny Taste Tester", "The high chair has a tasting menu now.", "fork.knife", .marmalade)
+        case .foodEncore:
+            ("The Greatest Bites", "The high chair asked for an encore.", "music.note", .berry)
+        case .milk:
+            ("Dear Milk Diary", "The tiny café kept very irregular hours.", "waterbottle.fill", .iris)
+        case .diapers:
+            ("Diaper Duty Calls", "Quick changes. Zero costume rehearsals.", "arrow.triangle.2.circlepath", .pine)
+        case .diaperPeak:
+            ("Code Brown", "An excellent day to buy wipes in bulk.", "exclamationmark.triangle.fill", .marmalade)
+        case .play:
+            ("Play It Again, Tiny Human", "The toys would like to thank the floor.", "figure.play", .berry)
+        case .books:
+            ("One More Page (Again)", "Same plot twist. Still a banger.", "book.fill", .plum)
+        case .tummyTime:
+            ("Abs of Babble", "The floor was the gym. The floor was also the audience.", "figure.core.training", .pine)
+        case .baths:
+            ("Splish Happens", "The bathwater took a field trip.", "bathtub.fill", .iris)
+        case .walks:
+            ("Paws and Rewind", "Every lamppost had breaking news.", "pawprint.fill", .pine)
+        case .treats:
+            ("Snack by Pawpular Demand", "The crunch got a standing ovation.", "carrot.fill", .marmalade)
+        case .training:
+            ("Sit Happens", "Diploma pending. Snacks accepted.", "graduationcap.fill", .plum)
+        case .rest:
+            ("Napping on the Job", "It’s a full-time job holding down a couch.", "zzz", .midnight)
+        case .grooming:
+            ("Fur Real, Look at That Floof", "No paparazzi, please.", "comb.fill", .berry)
+        case .dogDays:
+            ("The Daily Pupdates", "An excellent year for sniffing the same patch of grass.", "dog.fill", .marmalade)
+        case .milestones:
+            ("Little Legend Energy", "Big enough for a victory lap around the living room.", "star.fill", .plum)
         }
     }
 }

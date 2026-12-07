@@ -27,6 +27,7 @@ struct YearInReviewPeriod: Sendable {
     static var seasonalCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .autoupdatingCurrent
+        calendar.locale = .autoupdatingCurrent
         return calendar
     }
 
@@ -60,7 +61,8 @@ struct YearInReview: Sendable {
 
     struct Story: Identifiable, Sendable {
         enum Kind: String, Sendable {
-            case sleep, night, meals, diapers, play, walks, dogDays, milestones
+            case sleep, naps, night, meals, foodEncore, milk, diapers, diaperPeak
+            case play, books, tummyTime, baths, walks, treats, training, rest, grooming, dogDays, milestones
         }
 
         let id: Kind
@@ -145,13 +147,14 @@ enum YearInReviewService {
         var highlights: [YearInReview.Metric] = []
         if profile == .child {
             let sleep = grouped[.sleep, default: []]
-            let naps = sleep.filter { $0.sleepKind == .nap }.count
+            let naps = sleep.filter { $0.sleepKind == .nap }
+            let napCount = naps.count
             let nightSleep = sleep.filter { $0.sleepKind == .nightSleep }
             let wakings = sleep.filter(\.isNightWaking)
             let longest = nightSleep.compactMap { duration(of: $0, in: period) }.max() ?? 0
             if !sleep.isEmpty {
                 let total = sleep.filter(\.isSleepBlock).compactMap { duration(of: $0, in: period) }.reduce(0, +)
-                let totals = metrics([(naps, "Naps"), (nightSleep.count, "Night sleep logs"), (wakings.count, "Night wakings")])
+                let totals = metrics([(napCount, "Naps"), (nightSleep.count, "Night sleep logs"), (wakings.count, "Night wakings")])
                 let firstLongNight = nightSleep.filter { (duration(of: $0, in: period) ?? 0) >= 5 * 3_600 }
                     .map(\.startDate).min()
                 if longest >= 60 {
@@ -166,6 +169,13 @@ enum YearInReviewService {
                     stories.append(.init(id: .sleep, hero: .init(sleep.count, "Sleep logs"), metrics: totals))
                 }
             }
+            if napCount > 0 {
+                let longestNap = naps.compactMap { duration(of: $0, in: period) }.max() ?? 0
+                stories.append(.init(
+                    id: .naps, hero: .init(napCount, napCount == 1 ? "Nap logged" : "Naps logged"),
+                    metrics: longestNap >= 60 ? [.init(DurationFormatting.string(seconds: longestNap), "Longest logged nap")] : []
+                ))
+            }
             let nights = Dictionary(grouping: wakings) { event in
                 let day = calendar.startOfDay(for: event.startDate)
                 return calendar.component(.hour, from: event.startDate) < 12
@@ -176,7 +186,7 @@ enum YearInReviewService {
                busiest.value >= 3 {
                 stories.append(.init(
                     id: .night, hero: .init(busiest.value, "Wake-ups logged in one night"),
-                    detail: "On the night of \(period.label(for: busiest.key)). Some nights take the scenic route."
+                    detail: "On the night of \(period.label(for: busiest.key))."
                 ))
             }
 
@@ -186,29 +196,26 @@ enum YearInReviewService {
             let otherFeeds = feeds.count - meals.count - bottles
             let nursing = grouped[.nursing, default: []]
             let pumps = grouped[.pumping, default: []].count
-            let milkAndMeals = metrics([(meals.count, "Solid meals"), (bottles, "Bottles"),
-                                       (nursing.count, "Nursing sessions"), (pumps, "Pump sessions"),
-                                       (otherFeeds, "Other feed logs")])
-            if let leading = milkAndMeals.first {
-                let mealIDs = Set(meals.map(\.id))
-                let itemsByEvent = Dictionary(grouping: foodItems.filter {
-                    $0.profileID == profileID && mealIDs.contains($0.eventID)
-                }, by: \.eventID)
-                var foodCounts: [String: (name: String, count: Int)] = [:]
-                for meal in meals.sorted(by: { $0.startDate < $1.startDate }) {
-                    let savedNames = itemsByEvent[meal.id, default: []].map(\.foodNameSnapshot)
-                    let names = SolidFoodSelection.deduplicatedNames(savedNames.isEmpty
-                        ? meal.solidFoodDetails.map(\.foodName) : savedNames)
-                    let foods = names.isEmpty ? SolidFoodSelection.names(from: meal.foodDescription) : names
-                    for food in foods {
-                        let key = SolidFoodSelection.normalizedName(food)
-                        foodCounts[key, default: (food, 0)].count += 1
-                    }
+            if !meals.isEmpty {
+                let ranking = rankNames(namesByMeal(meals, foodItems: foodItems, profileID: profileID))
+                let variety = ranking.count
+                stories.append(.init(
+                    id: .meals,
+                    hero: variety > 0
+                        ? .init(variety, variety == 1 ? "Different food logged" : "Different foods logged")
+                        : .init(meals.count, meals.count == 1 ? "Solid meal logged" : "Solid meals logged"),
+                    metrics: variety > 0 ? [.init(meals.count, "Solid meals")] : []
+                ))
+                if let encore = ranking.first, encore.count > 1 {
+                    stories.append(.init(
+                        id: .foodEncore, hero: .init(encore.count, "Meals with \(encore.name)"),
+                        detail: "The most-logged food this year."
+                    ))
                 }
-                let mostLogged = foodCounts.sorted {
-                    $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count
-                }.first?.value
-                let hasNamedFoods = !foodCounts.isEmpty
+            }
+            let milkMetrics = metrics([(bottles, "Bottles"), (nursing.count, "Nursing sessions"),
+                                       (pumps, "Pump sessions"), (otherFeeds, "Other feed logs")])
+            if let leading = milkMetrics.first {
                 let nursingSeconds = nursing.reduce(0.0) { seconds, event in
                     let timedDuration = duration(of: event, in: period)
                     let sideSeconds = event.totalNursingDurationSeconds
@@ -216,25 +223,16 @@ enum YearInReviewService {
                     guard let elapsed = event.duration, elapsed > 0 else { return seconds + sideSeconds }
                     return seconds + sideSeconds * (timedDuration ?? 0) / elapsed
                 }
-                var supporting = hasNamedFoods ? milkAndMeals : Array(milkAndMeals.dropFirst())
+                var supporting = Array(milkMetrics.dropFirst())
                 if nursingSeconds.isFinite, nursingSeconds >= 60, nursingSeconds < Double(Int.max) {
                     supporting.append(.init(DurationFormatting.string(seconds: nursingSeconds), "Time nursing"))
                 }
-                stories.append(.init(
-                    id: .meals,
-                    hero: hasNamedFoods ? .init(foodCounts.count, foodCounts.count == 1 ? "Different food logged" : "Different foods logged") : leading,
-                    detail: mostLogged.flatMap {
-                        $0.count > 1 ? "Most logged food: \($0.name), in \($0.count.formatted()) meals." : nil
-                    },
-                    metrics: Array(supporting.prefix(5))
-                ))
+                stories.append(.init(id: .milk, hero: leading, metrics: supporting))
             }
 
             let diaperEvents = grouped[.diaper, default: []]
             let pottyCount = grouped[.potty, default: []].count
-            if let busiest = busiestDay(Dictionary(grouping: diaperEvents, by: {
-                calendar.startOfDay(for: $0.startDate)
-            }).mapValues(\.count)) {
+            if let busiest = busiestDay(dayCounts(diaperEvents, calendar: calendar)) {
                 stories.append(.init(
                     id: .diapers,
                     hero: .init(diaperEvents.count, "Diaper changes"),
@@ -245,40 +243,66 @@ enum YearInReviewService {
                 stories.append(.init(id: .diapers, hero: .init(pottyCount, "Potty logs")))
             }
 
+            let messyChanges = diaperEvents.filter { $0.diaperKind?.hasPoo == true }
+            if let busiest = busiestDay(dayCounts(messyChanges, calendar: calendar)), busiest.value >= 2 {
+                stories.append(.init(
+                    id: .diaperPeak, hero: .init(busiest.value, "Dirty or mixed diapers in one day"),
+                    detail: "The record was set on \(period.label(for: busiest.key)).",
+                    metrics: [.init(messyChanges.count, "Dirty or mixed diapers all year")]
+                ))
+            }
+
             let activities = grouped[.activity, default: []]
             let activityTypes = Dictionary(grouping: activities, by: \.activityType)
             let readings = activityTypes[.storyTime, default: []]
             let tummyTime = activityTypes[.tummyTime, default: []]
             let play = activityTypes[.indoorPlay, default: []].count + activityTypes[.outdoorPlay, default: []].count
             let baths = activityTypes[.bath, default: []].count
-            if !activities.isEmpty {
-                let books = Dictionary(grouping: readings.compactMap(\.bookTitle)
-                    .map(SolidFoodSelection.cleanedName).filter { !$0.isEmpty },
-                    by: SolidFoodSelection.normalizedName)
-                let mostRead = books.sorted {
-                    $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count
-                }.first
+            let otherActivity = activities.count - readings.count - tummyTime.count - play - baths
+            if play > 0 || otherActivity > 0 {
+                let indoor = activityTypes[.indoorPlay, default: []].count
+                let outdoor = activityTypes[.outdoorPlay, default: []].count
                 stories.append(.init(
-                    id: .play, hero: .init(activities.count, "Activity logs"),
-                    detail: mostRead.flatMap { $0.value.count > 1 ? $0.value.sorted().first.map { "Most logged book: \($0)." } : nil },
-                    metrics: metrics([(readings.count, "Story times"), (tummyTime.count, "Tummy time sessions"),
-                                      (play, "Play sessions"), (baths, "Baths")])
+                    id: .play, hero: play > 0 ? .init(play, "Play sessions") : .init(otherActivity, "Activity logs"),
+                    metrics: metrics([(indoor, "Indoors"), (outdoor, "Outdoors")])
                 ))
             }
-            highlights = metrics([(naps, "Naps"), (meals.count, "Solid meals"), (diaperEvents.count, "Diaper changes"),
+            if !readings.isEmpty {
+                let topBook = rankNames(readings.compactMap(\.bookTitle)).first
+                stories.append(.init(
+                    id: .books, hero: .init(readings.count, readings.count == 1 ? "Story time logged" : "Story times logged"),
+                    detail: topBook.flatMap { book in
+                        book.count > 1 ? "Most logged book: \(book.name), read \(book.count.formatted()) times." : nil
+                    }
+                ))
+            }
+            if !tummyTime.isEmpty {
+                let seconds = tummyTime.compactMap { duration(of: $0, in: period) }.reduce(0, +)
+                stories.append(.init(
+                    id: .tummyTime, hero: .init(tummyTime.count, "Tummy time sessions"),
+                    metrics: seconds >= 60 ? [.init(DurationFormatting.string(seconds: seconds), "Logged on the mat")] : []
+                ))
+            }
+            if baths > 0 {
+                stories.append(.init(id: .baths, hero: .init(baths, baths == 1 ? "Bath logged" : "Baths logged")))
+            }
+            highlights = metrics([(napCount, "Naps"), (meals.count, "Solid meals"), (diaperEvents.count, "Diaper changes"),
                                   (nursing.count, "Nursing sessions"), (bottles, "Bottles"), (readings.count, "Story times"),
                                   (play, "Play sessions"), (pottyCount, "Potty logs"), (pumps, "Pump sessions"),
                                   (sleep.count, "Sleep logs"), (activities.count, "Activities"), (otherFeeds, "Other feed logs")])
-            if naps > 0 { highlights.removeAll { $0.label == "Sleep logs" } }
+            if napCount > 0 { highlights.removeAll { $0.label == "Sleep logs" } }
             if play > 0 || !readings.isEmpty { highlights.removeAll { $0.label == "Activities" } }
         } else {
             let walks = grouped[.walk, default: []]
-            let playbook = metrics([(grouped[.treat, default: []].count, "Treat logs"),
-                                    (grouped[.training, default: []].count, "Training sessions"),
-                                    (grouped[.food, default: []].count, "Meals logged"),
-                                    (grouped[.rest, default: []].count, "Rest logs"),
-                                    (grouped[.grooming, default: []].count, "Grooming sessions"),
-                                    (grouped[.potty, default: []].count, "Potty trips")])
+            let treats = grouped[.treat, default: []]
+            let training = grouped[.training, default: []]
+            let rest = grouped[.rest, default: []]
+            let grooming = grouped[.grooming, default: []]
+            let daily = metrics([(grouped[.food, default: []].count, "Meals logged"),
+                                 (grouped[.potty, default: []].count, "Potty trips")])
+            let playbook = metrics([(walks.count, "Walks"), (treats.count, "Treat logs"),
+                                    (training.count, "Training sessions"), (rest.count, "Rest logs"),
+                                    (grooming.count, "Grooming sessions")])
             if !walks.isEmpty {
                 let longest = walks.compactMap { duration(of: $0, in: period) }.max() ?? 0
                 let distances = walks.compactMap { event -> (Double, DogDistanceUnit)? in
@@ -297,17 +321,45 @@ enum YearInReviewService {
                 if longest >= 60 {
                     supporting.append(.init(DurationFormatting.string(seconds: longest), "Longest timed walk"))
                 }
-                let busiest = busiestDay(Dictionary(grouping: walks, by: { calendar.startOfDay(for: $0.startDate) }).mapValues(\.count))
+                let busiest = busiestDay(dayCounts(walks, calendar: calendar))
                 stories.append(.init(
                     id: .walks, hero: .init(walks.count, "Walks logged"),
                     detail: busiest.flatMap { $0.value > 1 ? "\(period.label(for: $0.key)) took the lead with \($0.value.formatted()) walks." : nil },
                     metrics: supporting
                 ))
             }
-            if let leading = playbook.first {
-                stories.append(.init(id: .dogDays, hero: leading, metrics: Array(playbook.dropFirst().prefix(4))))
+            if !treats.isEmpty {
+                let repeatTreat = rankNames(treats.compactMap { $0.dogDetails.treatName }).first
+                stories.append(.init(
+                    id: .treats, hero: .init(treats.count, "Treat logs"),
+                    detail: repeatTreat.flatMap {
+                        $0.count > 1 ? "Most logged treat: \($0.name), in \($0.count.formatted()) entries." : nil
+                    }
+                ))
             }
-            highlights = metrics([(walks.count, "Walks")]) + playbook
+            if !training.isEmpty {
+                let repeatSkill = rankNames(training.compactMap { $0.dogDetails.trainingSkill }).first
+                stories.append(.init(
+                    id: .training, hero: .init(training.count, "Training sessions"),
+                    detail: repeatSkill.flatMap {
+                        $0.count > 1 ? "Most practiced skill: \($0.name), in \($0.count.formatted()) sessions." : nil
+                    }
+                ))
+            }
+            if !rest.isEmpty {
+                let longestRest = rest.compactMap { duration(of: $0, in: period) }.max() ?? 0
+                stories.append(.init(
+                    id: .rest, hero: .init(rest.count, "Rest logs"),
+                    metrics: longestRest >= 60 ? [.init(DurationFormatting.string(seconds: longestRest), "Longest timed rest")] : []
+                ))
+            }
+            if !grooming.isEmpty {
+                stories.append(.init(id: .grooming, hero: .init(grooming.count, "Grooming sessions")))
+            }
+            if let leading = daily.first {
+                stories.append(.init(id: .dogDays, hero: leading, metrics: Array(daily.dropFirst())))
+            }
+            highlights = playbook + daily
         }
 
         if !milestones.isEmpty {
@@ -324,6 +376,38 @@ enum YearInReviewService {
         }
         return YearInReview(period: period, loggedDays: days.count, daysByMonth: daysByMonth,
                             stories: stories, highlights: Array(highlights.prefix(6)))
+    }
+
+    private static func namesByMeal(
+        _ meals: [CareEvent], foodItems: [SolidFoodEventItem], profileID: UUID
+    ) -> [String] {
+        let mealIDs = Set(meals.map(\.id))
+        let itemsByEvent = Dictionary(grouping: foodItems.filter {
+            $0.profileID == profileID && mealIDs.contains($0.eventID)
+        }, by: \.eventID)
+        return meals.sorted { $0.startDate < $1.startDate }.flatMap { meal in
+            let saved = itemsByEvent[meal.id, default: []].map(\.foodNameSnapshot)
+            let names = SolidFoodSelection.deduplicatedNames(saved.isEmpty
+                ? meal.solidFoodDetails.map(\.foodName) : saved)
+            return names.isEmpty ? SolidFoodSelection.names(from: meal.foodDescription) : names
+        }
+    }
+
+    private static func rankNames(_ values: [String]) -> [(name: String, count: Int)] {
+        var counts: [String: (name: String, count: Int)] = [:]
+        for value in values {
+            let name = SolidFoodSelection.cleanedName(value)
+            let key = SolidFoodSelection.normalizedName(name)
+            guard !key.isEmpty else { continue }
+            counts[key, default: (name, 0)].count += 1
+        }
+        return counts.sorted {
+            $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count
+        }.map(\.value)
+    }
+
+    private static func dayCounts(_ events: [CareEvent], calendar: Calendar) -> [Date: Int] {
+        Dictionary(grouping: events, by: { calendar.startOfDay(for: $0.startDate) }).mapValues(\.count)
     }
 
     private static func metrics(_ values: [(Int, String)]) -> [YearInReview.Metric] {

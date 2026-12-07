@@ -90,8 +90,8 @@ final class YearInReviewServiceTests: XCTestCase {
         let review = try await reader.load(profileID: profileID, profile: .child, period: reviewPeriod)
         let mealStory = try XCTUnwrap(review?.stories.first { $0.id == .meals })
         XCTAssertEqual(mealStory.hero, .init(2, "Different foods logged"))
-        XCTAssertEqual(mealStory.detail, "Most logged food: Avocado, in 2 meals.")
         XCTAssertTrue(mealStory.metrics.contains(.init(2, "Solid meals")))
+        XCTAssertEqual(review?.stories.first { $0.id == .foodEncore }?.hero, .init(2, "Meals with Avocado"))
     }
 
     func testDogReviewConvertsMixedDistanceUnitsAndSkipsChildEvents() throws {
@@ -123,6 +123,67 @@ final class YearInReviewServiceTests: XCTestCase {
         )
         XCTAssertEqual(populated?.stories.map(\.id), [.milestones])
         XCTAssertNil(empty)
+    }
+
+    func testChildBonusCardsUseSpecificLogsAndRecordedDurations() throws {
+        let reviewPeriod = try XCTUnwrap(period(at: date(12, 7)))
+        let nap = event(.sleep, at: date(5, 8), until: date(5, 8, hour: 2))
+        nap.sleepKind = .nap
+        let wet = event(.diaper, at: date(6, 2))
+        wet.diaperKind = .wet
+        let dirty = event(.diaper, at: date(6, 2, hour: 2))
+        dirty.diaperKind = .dirty
+        let mixed = event(.diaper, at: date(6, 2, hour: 4))
+        mixed.diaperKind = .both
+        let book = event(.activity, at: date(7, 1))
+        book.activityType = .storyTime
+        book.bookTitle = "The Sample Book"
+        let repeatBook = event(.activity, at: date(7, 2))
+        repeatBook.activityType = .storyTime
+        repeatBook.bookTitle = "the sample book"
+        let tummyTime = event(.activity, at: date(7, 3), until: date(7, 3, hour: 1))
+        tummyTime.activityType = .tummyTime
+        let bath = event(.activity, at: date(7, 4))
+        bath.activityType = .bath
+        let bottle = event(.feed, at: date(8, 1))
+        bottle.feedKind = .bottle
+
+        let review = try XCTUnwrap(YearInReviewService.makeReview(
+            profileID: profileID, profile: .child, period: reviewPeriod,
+            events: [nap, wet, dirty, mixed, book, repeatBook, tummyTime, bath, bottle], milestones: []
+        ))
+        let stories = Dictionary(uniqueKeysWithValues: review.stories.map { ($0.id, $0) })
+        XCTAssertEqual(stories[.naps]?.metrics, [.init("2h", "Longest logged nap")])
+        XCTAssertEqual(stories[.diaperPeak]?.hero, .init(2, "Dirty or mixed diapers in one day"))
+        XCTAssertEqual(stories[.books]?.detail, "Most logged book: The Sample Book, read 2 times.")
+        XCTAssertEqual(stories[.tummyTime]?.metrics, [.init("1h", "Logged on the mat")])
+        XCTAssertEqual(stories[.baths]?.hero, .init(1, "Bath logged"))
+        XCTAssertEqual(stories[.milk]?.hero, .init(1, "Bottles"))
+        XCTAssertNil(stories[.meals])
+        XCTAssertNil(stories[.foodEncore])
+    }
+
+    func testDogBonusCardsKeepRepeatedTreatsAndSkillsInTheirOwnStats() throws {
+        let reviewPeriod = try XCTUnwrap(period(at: date(12, 7)))
+        let treats = [date(8, 1), date(8, 2)].map {
+            let treat = event(.treat, at: $0)
+            treat.dogDetails = DogEventDetails(treatName: "Biscuit")
+            return treat
+        }
+        let training = [date(8, 3), date(8, 4)].map {
+            let session = event(.training, at: $0)
+            session.dogDetails = DogEventDetails(trainingSkill: "Sit")
+            return session
+        }
+        let rest = event(.rest, at: date(8, 5), until: date(8, 5, hour: 2))
+        let review = try XCTUnwrap(YearInReviewService.makeReview(
+            profileID: profileID, profile: .dog, period: reviewPeriod,
+            events: treats + training + [rest, event(.grooming, at: date(8, 5))], milestones: []
+        ))
+        XCTAssertEqual(review.stories.map(\.id), [.treats, .training, .rest, .grooming])
+        XCTAssertEqual(review.stories[0].detail, "Most logged treat: Biscuit, in 2 entries.")
+        XCTAssertEqual(review.stories[1].detail, "Most practiced skill: Sit, in 2 sessions.")
+        XCTAssertEqual(review.stories[2].metrics, [.init("2h", "Longest timed rest")])
     }
 
     private func event(_ type: EventType, at start: Date, until end: Date? = nil) -> CareEvent {
