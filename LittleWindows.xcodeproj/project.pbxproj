@@ -163,8 +163,11 @@
 		B00000000000000000000096 /* Views/Settings/CareReportExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000096 /* Views/Settings/CareReportExportView.swift */; };
 		B00000000000000000000097 /* CareReportExportServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000097 /* CareReportExportServiceTests.swift */; };
 		B00000000000000000000098 /* Services/CareStoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000098 /* Services/CareStoryService.swift */; };
+		BE1200000000000000000001 /* Services/YearInReviewService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1200000000000000000001 /* Services/YearInReviewService.swift */; };
 		B00000000000000000000099 /* Views/Health/CareStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000099 /* Views/Health/CareStoryView.swift */; };
+		BE1200000000000000000002 /* Views/YearInReview/YearInReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1200000000000000000002 /* Views/YearInReview/YearInReviewView.swift */; };
 		B0000000000000000000009A /* CareStoryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000009A /* CareStoryServiceTests.swift */; };
+		BE1200000000000000000003 /* YearInReviewServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1200000000000000000003 /* YearInReviewServiceTests.swift */; };
 		B10000000000000000000001 /* Models/SolidFoodCatalogItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* Models/SolidFoodCatalogItem.swift */; };
 		B10000000000000000000002 /* Services/SolidFoodCatalogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* Services/SolidFoodCatalogService.swift */; };
 		B20000000000000000000001 /* Models/TripPackingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000000000000000000001 /* Models/TripPackingModels.swift */; };
@@ -475,8 +478,11 @@
 		F00000000000000000000096 /* Views/Settings/CareReportExportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Settings/CareReportExportView.swift; sourceTree = "<group>"; };
 		F00000000000000000000097 /* CareReportExportServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareReportExportServiceTests.swift; sourceTree = "<group>"; };
 		F00000000000000000000098 /* Services/CareStoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/CareStoryService.swift; sourceTree = "<group>"; };
+		FE1200000000000000000001 /* Services/YearInReviewService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/YearInReviewService.swift; sourceTree = "<group>"; };
 		F00000000000000000000099 /* Views/Health/CareStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Health/CareStoryView.swift; sourceTree = "<group>"; };
+		FE1200000000000000000002 /* Views/YearInReview/YearInReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/YearInReview/YearInReviewView.swift; sourceTree = "<group>"; };
 		F0000000000000000000009A /* CareStoryServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareStoryServiceTests.swift; sourceTree = "<group>"; };
+		FE1200000000000000000003 /* YearInReviewServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearInReviewServiceTests.swift; sourceTree = "<group>"; };
 		F10000000000000000000001 /* Models/SolidFoodCatalogItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/SolidFoodCatalogItem.swift; sourceTree = "<group>"; };
 		F10000000000000000000002 /* Services/SolidFoodCatalogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/SolidFoodCatalogService.swift; sourceTree = "<group>"; };
 		F20000000000000000000001 /* Models/TripPackingModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/TripPackingModels.swift; sourceTree = "<group>"; };
@@ -712,6 +718,7 @@
 				F00000000000000000000095 /* Services/CareReportExportService.swift */,
 				F8B000000000000000000001 /* Services/FoodReactionReportService.swift */,
 				F00000000000000000000098 /* Services/CareStoryService.swift */,
+				FE1200000000000000000001 /* Services/YearInReviewService.swift */,
 				F20000000000000000000002 /* Services/TripPackingService.swift */,
 				F20000000000000000000003 /* Services/TripWeatherService.swift */,
 				F8A000000000000000000004 /* Views/Components/TodayWeatherSection.swift */,
@@ -761,6 +768,7 @@
 				F30000000000000000000002 /* Views/Health/BodyLocationPickerView.swift */,
 				F30000000000000000000005 /* Views/Health/AnatomicalBodySceneView.swift */,
 				F00000000000000000000099 /* Views/Health/CareStoryView.swift */,
+				FE1200000000000000000002 /* Views/YearInReview/YearInReviewView.swift */,
 				F0000000000000000000007C /* Views/Dog/PuppyStageGuideViews.swift */,
 				F0000000000000000000007B /* Views/Insights/DogInsightsView.swift */,
 				F00000000000000000000026 /* Views/Insights/InsightMetricCard.swift */,
@@ -804,6 +812,7 @@
 				F8A000000000000000000005 /* SleepConditionsTests.swift */,
 				F00000000000000000000097 /* CareReportExportServiceTests.swift */,
 				F0000000000000000000009A /* CareStoryServiceTests.swift */,
+				FE1200000000000000000003 /* YearInReviewServiceTests.swift */,
 				F30000000000000000000003 /* BodyLocationTests.swift */,
 				C20000000000000000000005 /* SolidsFeatureTests.swift */,
 				E20000000000000000000005 /* MedicationScheduleEngineTests.swift */,
@@ -1251,6 +1260,7 @@
 				B00000000000000000000095 /* Services/CareReportExportService.swift in Sources */,
 				B8B000000000000000000001 /* Services/FoodReactionReportService.swift in Sources */,
 				B00000000000000000000098 /* Services/CareStoryService.swift in Sources */,
+				BE1200000000000000000001 /* Services/YearInReviewService.swift in Sources */,
 				B20000000000000000000002 /* Services/TripPackingService.swift in Sources */,
 				B20000000000000000000003 /* Services/TripWeatherService.swift in Sources */,
 				B8A000000000000000000004 /* Views/Components/TodayWeatherSection.swift in Sources */,
@@ -1300,6 +1310,7 @@
 				F40000000000000000000002 /* Views/Health/BodyLocationPickerView.swift in Sources */,
 				F40000000000000000000005 /* Views/Health/AnatomicalBodySceneView.swift in Sources */,
 				B00000000000000000000099 /* Views/Health/CareStoryView.swift in Sources */,
+				BE1200000000000000000002 /* Views/YearInReview/YearInReviewView.swift in Sources */,
 				B0000000000000000000007C /* Views/Dog/PuppyStageGuideViews.swift in Sources */,
 				B0000000000000000000007B /* Views/Insights/DogInsightsView.swift in Sources */,
 				B00000000000000000000024 /* Views/Insights/InsightMetricCard.swift in Sources */,
@@ -1338,6 +1349,7 @@
 				B8A000000000000000000005 /* SleepConditionsTests.swift in Sources */,
 				B00000000000000000000097 /* CareReportExportServiceTests.swift in Sources */,
 				B0000000000000000000009A /* CareStoryServiceTests.swift in Sources */,
+				BE1200000000000000000003 /* YearInReviewServiceTests.swift in Sources */,
 				F40000000000000000000003 /* BodyLocationTests.swift in Sources */,
 				E10000000000000000000005 /* MedicationScheduleEngineTests.swift in Sources */,
 			);
