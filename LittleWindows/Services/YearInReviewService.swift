@@ -80,7 +80,7 @@ struct YearInReview: Sendable {
     }
 
     struct Story: Identifiable, Sendable {
-        enum Kind: String, Sendable {
+        enum Kind: String, CaseIterable, Sendable {
             case sleep, naps, night, meals, foodEncore, milk, diapers, diaperPeak
             case play, books, tummyTime, baths, walks, treats, training, rest, grooming, dogDays, milestones
         }
@@ -101,6 +101,213 @@ struct YearInReview: Sendable {
         let heading = "\(period.year.formatted(.number.grouping(.never))) in little things"
         return ([heading, period.coverageLabel] + highlights.map { "\($0.label) · \($0.value)" })
             .joined(separator: "\n")
+    }
+}
+
+struct YearInReviewSayings {
+    private let stories: [YearInReview.Story.Kind: String]
+    let finale: String
+
+    init() {
+        stories = Dictionary(uniqueKeysWithValues: YearInReview.Story.Kind.allCases.map { kind in
+            (kind, Self.pick(from: kind.sayings))
+        })
+        finale = Self.pick(from: [
+            "Roll credits. Cue the next snack.",
+            "The blooper reel is just things dropped on the floor.",
+            "See you in the sequel. Bring snacks.",
+            "And that’s a wrap. Or possibly a swaddle.",
+            "A year of tiny things. An unreasonable amount of laundry.",
+            "Please stay seated until the snack cart comes to a stop.",
+            "The end. The tiny boss has another request.",
+            "Same time next year? We’ll pencil it in around nap time."
+        ])
+    }
+
+    subscript(kind: YearInReview.Story.Kind) -> String {
+        stories[kind] ?? ""
+    }
+
+    private static func pick(from sayings: [String]) -> String {
+        sayings.randomElement() ?? ""
+    }
+}
+
+extension YearInReview.Story.Kind {
+    var sayings: [String] {
+        switch self {
+        case .sleep:
+            [
+                "A rare win for Team Pillow.",
+                "The bed finally won arbitration.",
+                "Tonight’s special: a generous helping of Zs.",
+                "The moon gave this one a standing ovation.",
+                "Somewhere, a white noise machine is taking a bow.",
+                "The blanket had one job. Nailed it."
+            ]
+        case .naps:
+            [
+                "Tiny human. Big nap energy.",
+                "An impressive résumé for someone who sleeps on the job.",
+                "Out of office. Back after snacks.",
+                "The eyelids filed for a short recess.",
+                "Naps are just intermissions with better blankets.",
+                "Rest assured, there was a lot to do afterward."
+            ]
+        case .night:
+            [
+                "The night crew would like a word with scheduling.",
+                "The tiny boss called another all-hands.",
+                "Everyone agreed it was too early to call it morning.",
+                "The moon saw everything and is saying nothing.",
+                "Some nights come with bonus episodes.",
+                "The snooze button would like to file a complaint."
+            ]
+        case .meals:
+            [
+                "The high chair has a tasting menu now.",
+                "Chef’s compliments to the floor.",
+                "The bib attended every course in an official capacity.",
+                "Reservations for one. Cleanup for two.",
+                "A tiny fork in the road, probably on the floor.",
+                "The critic was small. The opinions were not."
+            ]
+        case .foodEncore:
+            [
+                "The high chair asked for an encore.",
+                "A classic deserves a second helping.",
+                "It went platinum on the snack charts.",
+                "Apparently the chef can just play the hits.",
+                "Somebody put this track on repeat.",
+                "The tiniest superfan kept coming back for more."
+            ]
+        case .milk:
+            [
+                "The tiny café kept very irregular hours.",
+                "A house special with a very loyal clientele.",
+                "The milk bar gave its only customer a loyalty card.",
+                "The regular was back. The regular is always back.",
+                "The menu was short, but demand was strong.",
+                "You could say business was dairy good."
+            ]
+        case .diapers:
+            [
+                "Quick changes. Zero costume rehearsals.",
+                "The pit crew really earned its stripes.",
+                "And the award for fastest costume change goes to…",
+                "Somebody give the wipes a producer credit.",
+                "A clean slate, several times over.",
+                "There were many changes behind the scenes."
+            ]
+        case .diaperPeak:
+            [
+                "An excellent day to buy wipes in bulk.",
+                "The wipes put in a formal request for backup.",
+                "A banner day for the changing table.",
+                "A day that will live in diaper history.",
+                "The trash can would prefer to keep this private.",
+                "The changing table saw action. The hamper pleads the fifth."
+            ]
+        case .play:
+            [
+                "The toys would like to thank the floor.",
+                "Playtime is serious business. The giggles disagree.",
+                "The toy box had excellent turnout.",
+                "The floor was the stage and the toys were the cast.",
+                "A full schedule of very important goofing around.",
+                "The toys were put away. Briefly."
+            ]
+        case .books:
+            [
+                "Same plot twist. Still a banger.",
+                "The tiny book club had strong feelings about sequels.",
+                "Encore! Except make it the exact same book.",
+                "The librarian recommends whatever you just finished.",
+                "One more story is a surprisingly elastic unit of time.",
+                "The pages turned. The audience demanded a reread."
+            ]
+        case .tummyTime:
+            [
+                "The floor was the gym. The floor was also the audience.",
+                "Good things come to those who wiggle.",
+                "The tiniest gym member brought their own sound effects.",
+                "Workout plan: lift head, look around, repeat.",
+                "The mat offered excellent ground support.",
+                "A whole fitness routine with a very low center of gravity."
+            ]
+        case .baths:
+            [
+                "The bathwater took a field trip.",
+                "The rubber duck describes it as lively.",
+                "The towel was ready. The floor was not.",
+                "No lifeguard on duty. Several ducks were consulted.",
+                "The tub got a standing splash.",
+                "The water was supposed to stay in the tub. Cute idea."
+            ]
+        case .walks:
+            [
+                "Every lamppost had breaking news.",
+                "The route was scenic. The commentary was mostly sniffing.",
+                "There’s no such thing as a shortcut past a good bush.",
+                "The leash was technically a shared decision.",
+                "Took the scenic route, one sniff at a time.",
+                "Local sidewalk gets rave reviews from four paws."
+            ]
+        case .treats:
+            [
+                "The crunch got a standing ovation.",
+                "The snack cupboard has a devoted fan club.",
+                "One for the road. The road is the kitchen.",
+                "The bag rustled and attendance was immediate.",
+                "Pawsitive feedback from a highly motivated customer.",
+                "Every crumb was investigated thoroughly."
+            ]
+        case .training:
+            [
+                "Diploma pending. Snacks accepted.",
+                "The student would like to discuss the grading treats.",
+                "Practice makes pawsome.",
+                "The homework was edible. Participation soared.",
+                "Obedience school valedictorian in snack studies.",
+                "The instructor said sit. The audience said awww."
+            ]
+        case .rest:
+            [
+                "It’s a full-time job holding down a couch.",
+                "The couch passed every softness inspection.",
+                "Paw-fessional lounging. References available.",
+                "Please direct all calls to the other end of the couch.",
+                "A very demanding day of doing very little.",
+                "The nap department reports excellent morale."
+            ]
+        case .grooming:
+            [
+                "No paparazzi, please.",
+                "The floof has entered its red-carpet era.",
+                "Bedhead, but make it fashion.",
+                "Someone book this coat a runway.",
+                "The brush would like a credit in the before-and-after.",
+                "Looking fur-bulous is a full-time job."
+            ]
+        case .dogDays:
+            [
+                "An excellent year for sniffing the same patch of grass.",
+                "Management was available for belly rubs.",
+                "Four paws. One very busy social calendar.",
+                "Same yard, different gossip.",
+                "The daily schedule was approved with a tail wag.",
+                "Routine is important. So is inspecting the kitchen floor."
+            ]
+        case .milestones:
+            [
+                "Big enough for a victory lap around the living room.",
+                "Somewhere, an imaginary brass band is warming up.",
+                "Tiny moments with a ridiculously big fan club.",
+                "The scrapbook called. It wants an extra page.",
+                "A standing ovation from whoever happened to be in the room.",
+                "One small moment. Several very proud people."
+            ]
+        }
     }
 }
 

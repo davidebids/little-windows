@@ -151,6 +151,7 @@ private struct YearInReviewStories: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = 0
+    @State private var sayings = YearInReviewSayings()
     @State private var shareContent: ShareContent?
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize = 75.0
 
@@ -284,7 +285,7 @@ private struct YearInReviewStories: View {
                     .foregroundStyle(.white.opacity(0.86))
                     .reviewReveal(motion, after: 0.31)
             }
-            Text(artwork.punchline)
+            Text(sayings[story.id])
                 .font(.system(.subheadline, design: .serif).italic().weight(.semibold))
                 .foregroundStyle(theme.accent)
                 .reviewReveal(motion, after: 0.42)
@@ -310,7 +311,7 @@ private struct YearInReviewStories: View {
                 Text("Look how it all added up")
                     .font(.system(.largeTitle, design: .serif, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Roll credits. Cue the next snack.")
+                Text(sayings.finale)
                     .font(.body.italic())
                     .foregroundStyle(ReviewPalette.berry.accent)
                 Text(review.period.coverageLabel)
@@ -790,46 +791,46 @@ private extension YearInReview.Story.Kind {
         }
     }
 
-    var artwork: (title: String, punchline: String, icon: String, palette: ReviewPalette) {
+    var artwork: (title: String, icon: String, palette: ReviewPalette) {
         switch self {
         case .sleep:
-            ("Snooze You Can Use", "A rare win for Team Pillow.", "moon.stars.fill", .midnight)
+            ("Snooze You Can Use", "moon.stars.fill", .midnight)
         case .naps:
-            ("Naps on Naps", "Tiny human. Big nap energy.", "bed.double.fill", .iris)
+            ("Naps on Naps", "bed.double.fill", .iris)
         case .night:
-            ("The Midnight Shift", "The night crew would like a word with scheduling.", "moon.zzz.fill", .plum)
+            ("The Midnight Shift", "moon.zzz.fill", .plum)
         case .meals:
-            ("The Tiny Taste Tester", "The high chair has a tasting menu now.", "fork.knife", .marmalade)
+            ("The Tiny Taste Tester", "fork.knife", .marmalade)
         case .foodEncore:
-            ("The Greatest Bites", "The high chair asked for an encore.", "music.note", .berry)
+            ("The Greatest Bites", "music.note", .berry)
         case .milk:
-            ("Dear Milk Diary", "The tiny café kept very irregular hours.", "waterbottle.fill", .iris)
+            ("Dear Milk Diary", "waterbottle.fill", .iris)
         case .diapers:
-            ("Diaper Duty Calls", "Quick changes. Zero costume rehearsals.", "arrow.triangle.2.circlepath", .pine)
+            ("Diaper Duty Calls", "arrow.triangle.2.circlepath", .pine)
         case .diaperPeak:
-            ("Code Brown", "An excellent day to buy wipes in bulk.", "exclamationmark.triangle.fill", .marmalade)
+            ("Code Brown", "exclamationmark.triangle.fill", .marmalade)
         case .play:
-            ("Play It Again, Tiny Human", "The toys would like to thank the floor.", "figure.play", .berry)
+            ("Play It Again, Tiny Human", "figure.play", .berry)
         case .books:
-            ("One More Page (Again)", "Same plot twist. Still a banger.", "book.fill", .plum)
+            ("One More Page (Again)", "book.fill", .plum)
         case .tummyTime:
-            ("Abs of Babble", "The floor was the gym. The floor was also the audience.", "figure.core.training", .pine)
+            ("Abs of Babble", "figure.core.training", .pine)
         case .baths:
-            ("Splish Happens", "The bathwater took a field trip.", "bathtub.fill", .iris)
+            ("Splish Happens", "bathtub.fill", .iris)
         case .walks:
-            ("Paws and Rewind", "Every lamppost had breaking news.", "pawprint.fill", .pine)
+            ("Paws and Rewind", "pawprint.fill", .pine)
         case .treats:
-            ("Snack by Pawpular Demand", "The crunch got a standing ovation.", "carrot.fill", .marmalade)
+            ("Snack by Pawpular Demand", "carrot.fill", .marmalade)
         case .training:
-            ("Sit Happens", "Diploma pending. Snacks accepted.", "graduationcap.fill", .plum)
+            ("Sit Happens", "graduationcap.fill", .plum)
         case .rest:
-            ("Napping on the Job", "It’s a full-time job holding down a couch.", "zzz", .midnight)
+            ("Napping on the Job", "zzz", .midnight)
         case .grooming:
-            ("Fur Real, Look at That Floof", "No paparazzi, please.", "comb.fill", .berry)
+            ("Fur Real, Look at That Floof", "comb.fill", .berry)
         case .dogDays:
-            ("The Daily Pupdates", "An excellent year for sniffing the same patch of grass.", "dog.fill", .marmalade)
+            ("The Daily Pupdates", "dog.fill", .marmalade)
         case .milestones:
-            ("Little Legend Energy", "Big enough for a victory lap around the living room.", "star.fill", .plum)
+            ("Little Legend Energy", "star.fill", .plum)
         }
     }
 }
