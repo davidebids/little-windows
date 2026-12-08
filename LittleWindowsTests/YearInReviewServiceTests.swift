@@ -105,7 +105,7 @@ final class YearInReviewServiceTests: XCTestCase {
             events: [first, second, event(.diaper, at: date(4, 9))], milestones: []
         ))
         let walks = try XCTUnwrap(recap.stories.first)
-        XCTAssertEqual(recap.stories.map(\.id), [.walks])
+        XCTAssertEqual(recap.stories.map(\.id), [.walks, .busiestDay])
         XCTAssertEqual(walks.hero, .init(2, "Walks logged"))
         XCTAssertTrue(walks.metrics.contains(.init("2 mi", "Distance logged")))
         XCTAssertTrue(walks.metrics.contains(.init("1h", "Longest timed walk")))
@@ -180,7 +180,7 @@ final class YearInReviewServiceTests: XCTestCase {
             profileID: profileID, profile: .dog, period: reviewPeriod,
             events: treats + training + [rest, event(.grooming, at: date(8, 5))], milestones: []
         ))
-        XCTAssertEqual(review.stories.map(\.id), [.treats, .training, .rest, .grooming])
+        XCTAssertEqual(Array(review.stories.prefix(4)).map(\.id), [.treats, .training, .rest, .grooming])
         XCTAssertEqual(review.stories[0].detail, "Most logged treat: Biscuit, in 2 entries.")
         XCTAssertEqual(review.stories[1].detail, "Most practiced skill: Sit, in 2 sessions.")
         XCTAssertEqual(review.stories[2].metrics, [.init("2h", "Longest timed rest")])
@@ -213,6 +213,26 @@ final class YearInReviewServiceTests: XCTestCase {
         ))
         XCTAssertEqual(review.stories.first?.hero, .init("3h", "Longest logged night sleep"))
         XCTAssertNil(review.stories.first?.detail)
+    }
+
+    func testRecapHasMoreThanSixCardsWithOneRegularLogType() throws {
+        let reviewPeriod = try XCTUnwrap(period(at: date(12, 7)))
+        let walks = [date(3, 7, hour: 8), date(3, 8, hour: 8), date(3, 8, hour: 14),
+                     date(3, 9, hour: 8), date(3, 14, hour: 8), date(4, 4, hour: 8)]
+            .map { event(.walk, at: $0) }
+        let review = try XCTUnwrap(YearInReviewService.makeReview(
+            profileID: profileID, profile: .dog, period: reviewPeriod, events: walks, milestones: []
+        ))
+        // The intro and share summary are displayed in addition to the story cards.
+        XCTAssertEqual(review.stories.count + 2, 8)
+        let stories = Dictionary(uniqueKeysWithValues: review.stories.map { ($0.id, $0) })
+        XCTAssertEqual(stories[.busiestDay]?.hero, .init(2, "Entries on your busiest day"))
+        XCTAssertEqual(stories[.busiestMonth]?.hero, .init(4, "Days with entries in \(calendar.monthSymbols[2])"))
+        XCTAssertEqual(stories[.weekday]?.hero, .init(3, "Days logged on \(calendar.weekdaySymbols[6])"))
+        XCTAssertEqual(stories[.primeTime]?.hero, .init(5, "Logs in your busiest time slot"))
+        // The longest streak crosses the March daylight saving time change.
+        XCTAssertEqual(stories[.streak]?.hero, .init(3, "Consecutive days with entries"))
+        XCTAssertNil(stories[.walks]?.detail)
     }
 
     private func event(_ type: EventType, at start: Date, until end: Date? = nil) -> CareEvent {

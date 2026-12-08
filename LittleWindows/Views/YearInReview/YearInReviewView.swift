@@ -773,6 +773,16 @@ private extension YearInReview.Story.Kind {
 
     var artwork: (title: String, icon: String, palette: ReviewPalette) {
         switch self {
+        case .busiestDay:
+            ("All in a Day’s Work", "bolt.fill", .marmalade)
+        case .busiestMonth:
+            ("Main Character Month", "calendar", .plum)
+        case .weekday:
+            ("The Day That Kept Showing Up", "arrow.clockwise", .pine)
+        case .primeTime:
+            ("Prime Time", "clock.fill", .midnight)
+        case .streak:
+            ("On a Roll", "sparkles", .berry)
         case .sleep:
             ("Snooze You Can Use", "moon.stars.fill", .midnight)
         case .naps:

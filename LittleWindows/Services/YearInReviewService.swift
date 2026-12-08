@@ -83,6 +83,7 @@ struct YearInReview: Sendable {
         enum Kind: String, CaseIterable, Sendable {
             case sleep, naps, night, meals, foodEncore, milk, diapers, diaperPeak
             case play, books, tummyTime, baths, walks, treats, training, rest, grooming, dogDays, milestones
+            case busiestDay, busiestMonth, weekday, primeTime, streak
         }
 
         let id: Kind
@@ -136,6 +137,51 @@ struct YearInReviewSayings {
 extension YearInReview.Story.Kind {
     var sayings: [String] {
         switch self {
+        case .busiestDay:
+            [
+                "The calendar needed a sit-down after this one.",
+                "Some days are a whole season’s worth of plot.",
+                "This day came with an intermission. In theory.",
+                "The clock had a very full schedule.",
+                "It had the energy of three days in a trench coat.",
+                "If this day had end credits, they’d still be rolling."
+            ]
+        case .busiestMonth:
+            [
+                "This month thought it was the main character.",
+                "The calendar gave this one a double-page spread.",
+                "A whole month that really leaned into the plot.",
+                "This chapter called for extra bookmarks.",
+                "The other months had some catching up to do.",
+                "A lot happened between those two page flips."
+            ]
+        case .weekday:
+            [
+                "One weekday clearly understood the assignment.",
+                "The calendar’s most reliable guest star.",
+                "That recurring appointment called life.",
+                "Apparently the calendar has a favorite.",
+                "This day has excellent series regular energy.",
+                "This one kept showing up for another episode."
+            ]
+        case .primeTime:
+            [
+                "A hit show in a very specific time slot.",
+                "The clock would like a producer credit.",
+                "The ratings were especially strong in this slot.",
+                "This time slot came with a full lineup.",
+                "The schedule had a surprisingly consistent plot.",
+                "You could practically set your clock by it."
+            ]
+        case .streak:
+            [
+                "That’s a lot of consecutive days with their own plot.",
+                "A limited series that kept getting renewed.",
+                "The calendar really got into a groove.",
+                "Previously, on yesterday…",
+                "One episode led to another.",
+                "The days showed up in matching outfits."
+            ]
         case .sleep:
             [
                 "A rare win for Team Pillow.",
@@ -370,8 +416,9 @@ enum YearInReviewService {
         guard !events.isEmpty || !milestones.isEmpty else { return nil }
 
         let calendar = period.calendar
-        let days = Set(events.map { calendar.startOfDay(for: $0.startDate) })
-            .union(milestones.map { calendar.startOfDay(for: $0.date) })
+        let entryDates = events.map(\.startDate) + milestones.map(\.date)
+        let entriesByDay = Dictionary(grouping: entryDates) { calendar.startOfDay(for: $0) }.mapValues(\.count)
+        let days = entriesByDay.keys.sorted()
         var daysByMonth = Array(repeating: 0, count: 12)
         for day in days { daysByMonth[calendar.component(.month, from: day) - 1] += 1 }
 
@@ -471,7 +518,7 @@ enum YearInReviewService {
                 stories.append(.init(
                     id: .diapers,
                     hero: .init(diaperEvents.count, "Diaper changes"),
-                    detail: busiest.value > 1 ? "Busiest change day: \(period.label(for: busiest.key)), with \(busiest.value.formatted()) changes." : nil,
+                    detail: busiest.value > 1 && diaperEvents.count != entryDates.count ? "Busiest change day: \(period.label(for: busiest.key)), with \(busiest.value.formatted()) changes." : nil,
                     metrics: metrics([(pottyCount, "Potty logs")])
                 ))
             } else if pottyCount > 0 {
@@ -560,7 +607,7 @@ enum YearInReviewService {
                 let busiest = busiestDay(dayCounts(walks, calendar: calendar))
                 stories.append(.init(
                     id: .walks, hero: .init(walks.count, "Walks logged"),
-                    detail: busiest.flatMap { $0.value > 1 ? "\(period.label(for: $0.key)) took the lead with \($0.value.formatted()) walks." : nil },
+                    detail: busiest.flatMap { $0.value > 1 && walks.count != entryDates.count ? "\(period.label(for: $0.key)) took the lead with \($0.value.formatted()) walks." : nil },
                     metrics: supporting
                 ))
             }
@@ -598,6 +645,11 @@ enum YearInReviewService {
             highlights = playbook + daily
         }
 
+        stories.append(contentsOf: calendarStories(
+            entriesByDay: entriesByDay, days: days, daysByMonth: daysByMonth,
+            events: events, period: period
+        ))
+
         if !milestones.isEmpty {
             let picks = milestones.sorted {
                 if $0.isFavorite != $1.isFavorite { return $0.isFavorite }
@@ -612,6 +664,86 @@ enum YearInReviewService {
         }
         return YearInReview(period: period, loggedDays: days.count, daysByMonth: daysByMonth,
                             stories: stories, highlights: Array(highlights.prefix(6)))
+    }
+
+    private static func calendarStories(
+        entriesByDay: [Date: Int], days: [Date], daysByMonth: [Int],
+        events: [CareEvent], period: YearInReviewPeriod
+    ) -> [YearInReview.Story] {
+        let calendar = period.calendar
+        var stories: [YearInReview.Story] = []
+        if let busiest = busiestDay(entriesByDay), busiest.value > 1 {
+            stories.append(.init(
+                id: .busiestDay,
+                hero: .init(busiest.value, "Entries on your busiest day"),
+                detail: period.label(for: busiest.key)
+            ))
+        }
+
+        let activeMonths = daysByMonth.filter { $0 > 0 }.count
+        if activeMonths > 1, let mostDays = daysByMonth.max(),
+           let month = daysByMonth.firstIndex(of: mostDays) {
+            stories.append(.init(
+                id: .busiestMonth,
+                hero: .init(mostDays, "Days with entries in \(calendar.monthSymbols[month])"),
+                detail: daysByMonth.filter { $0 == mostDays }.count > 1 ? "Tied for the most this year." : nil,
+                metrics: [.init(activeMonths, "Months with entries")]
+            ))
+        }
+
+        if days.count >= 4 {
+            var weekdays = Array(repeating: 0, count: 7)
+            for day in days { weekdays[calendar.component(.weekday, from: day) - 1] += 1 }
+            if let mostDays = weekdays.max(), mostDays > 1, let weekday = weekdays.firstIndex(of: mostDays) {
+                stories.append(.init(
+                    id: .weekday,
+                    hero: .init(mostDays, "Days logged on \(calendar.weekdaySymbols[weekday])"),
+                    detail: weekdays.filter { $0 == mostDays }.count > 1 ? "Tied for the most this year." : nil
+                ))
+            }
+        }
+
+        // Milestones may have an approximate date, so use timed care logs
+        // for time-of-day patterns.
+        if events.count >= 4 {
+            var timeSlots = Array(repeating: 0, count: 4)
+            for event in events { timeSlots[calendar.component(.hour, from: event.startDate) / 6] += 1 }
+            if let busiest = timeSlots.max(), busiest > 1, let slot = timeSlots.firstIndex(of: busiest) {
+                let ranges = ["Midnight to 6 a.m.", "6 a.m. to noon", "Noon to 6 p.m.", "6 p.m. to midnight"]
+                stories.append(.init(
+                    id: .primeTime,
+                    hero: .init(busiest, "Logs in your busiest time slot"),
+                    detail: ranges[slot]
+                ))
+            }
+        }
+
+        if let streak = longestStreak(in: days, calendar: calendar) {
+            stories.append(.init(
+                id: .streak,
+                hero: .init(streak.count, "Consecutive days with entries"),
+                detail: "\(period.label(for: streak.start))–\(period.label(for: streak.end))"
+            ))
+        }
+        return stories
+    }
+
+    private static func longestStreak(in days: [Date], calendar: Calendar) -> (start: Date, end: Date, count: Int)? {
+        guard let first = days.first else { return nil }
+        var best = (start: first, end: first, count: 1)
+        var start = first
+        var count = 1
+        for (previous, next) in zip(days, days.dropFirst()) {
+            if let tomorrow = calendar.date(byAdding: .day, value: 1, to: previous),
+               calendar.isDate(next, inSameDayAs: tomorrow) {
+                count += 1
+                if count > best.count { best = (start, next, count) }
+            } else {
+                start = next
+                count = 1
+            }
+        }
+        return best.count > 1 ? best : nil
     }
 
     private static func namesByMeal(
