@@ -1,7 +1,6 @@
-import CoreTransferable
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
+import UIKit
 
 struct YearInReviewEntry: View {
     @Query private var events: [CareEvent]
@@ -152,16 +151,11 @@ private struct YearInReviewStories: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection = 0
     @State private var sayings = YearInReviewSayings()
-    @State private var shareContent: ShareContent?
+    @State private var shareSheet: RecapShareSheet?
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize = 75.0
 
     let review: YearInReview
     let profileName: String
-
-    private enum ShareContent {
-        case image(ReviewShareImage, thumbnail: Image)
-        case text(String)
-    }
 
     private var lastPage: Int { review.stories.count + 1 }
 
@@ -217,16 +211,8 @@ private struct YearInReviewStories: View {
         }
         .foregroundStyle(.white)
         .background { ReviewBackdrop(palette: palette).ignoresSafeArea() }
-        .task(id: selection) {
-            guard selection == lastPage, shareContent == nil else { return }
-            let card = ReviewShareCard(period: review.period, highlights: review.highlights)
-            let renderer = ImageRenderer(content: card.dynamicTypeSize(.medium))
-            renderer.scale = 3
-            if let image = renderer.uiImage, let png = image.pngData() {
-                shareContent = .image(ReviewShareImage(data: png), thumbnail: Image(uiImage: image))
-            } else {
-                shareContent = .text(review.shareText)
-            }
+        .sheet(item: $shareSheet) { sheet in
+            sheet
         }
     }
 
@@ -333,33 +319,25 @@ private struct YearInReviewStories: View {
         }
     }
 
-    @ViewBuilder private var shareAction: some View {
-        switch shareContent {
-        case .image(let image, let thumbnail):
-            ShareLink(item: image, preview: SharePreview("Little Things, Big Year", image: thumbnail)) {
-                shareLabel
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("yearInReviewShare")
-        case .text(let text):
-            ShareLink(item: text) { shareLabel }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("yearInReviewShare")
-        case nil:
-            ProgressView()
-                .tint(ReviewPalette.berry.accent)
-                .frame(height: 44)
-                .accessibilityLabel("Preparing recap to share")
+    private var shareAction: some View {
+        Button(action: shareRecap) {
+            Label("Share recap", systemImage: "square.and.arrow.up")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ReviewPalette.berry.accent)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("yearInReviewShare")
     }
 
-    private var shareLabel: some View {
-        Label("Share recap", systemImage: "square.and.arrow.up")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(ReviewPalette.berry.accent)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+    private func shareRecap() {
+        let card = ReviewShareCard(period: review.period, highlights: review.highlights)
+        let renderer = ImageRenderer(content: card.dynamicTypeSize(.medium))
+        renderer.scale = 3
+        let items: [Any] = renderer.uiImage.map { [$0] } ?? [review.shareText]
+        shareSheet = RecapShareSheet(items: items)
     }
 
     private func page<Content: View>(
@@ -650,13 +628,15 @@ private struct ReviewMonthWindows: View {
     }
 }
 
-private struct ReviewShareImage: Transferable {
-    let data: Data
+private struct RecapShareSheet: UIViewControllerRepresentable, Identifiable {
+    let id = UUID()
+    let items: [Any]
 
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .png) { $0.data }
-            .suggestedFileName("Little Windows Year in Review")
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct ReviewShareCard: View {
