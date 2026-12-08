@@ -1848,6 +1848,44 @@ final class UserVisibleFlowUITests: XCTestCase {
         XCTAssertEqual(sharingToggle.value as? String, "1")
     }
 
+    func testSeasonalRecapOpensNavigatesAndOffersSharing() throws {
+        continueAfterFailure = false
+        let calendar = Calendar.current
+        let nextYear = calendar.component(.year, from: Date()) + 1
+        let january = try XCTUnwrap(calendar.date(from: DateComponents(year: nextYear, month: 1, day: 2, hour: 12)))
+        let july = try XCTUnwrap(calendar.date(from: DateComponents(year: nextYear, month: 7, day: 1, hour: 12)))
+
+        launch(startURL: "littlewindows://debug/reset-empty")
+        launch(startURL: "littlewindows://debug/seed-smoke", additionalEnvironment: [
+            "LITTLE_WINDOWS_RECAP_DATE": january.ISO8601Format()
+        ])
+        let banner = app.descendants(matching: .any)["yearInReviewEntry"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 12))
+        banner.tap()
+
+        let advance = app.buttons["yearInReviewAdvance"]
+        XCTAssertTrue(advance.waitForExistence(timeout: 8))
+        XCTAssertEqual(advance.label, "Start recap")
+        advance.tap()
+        let previous = app.buttons["yearInReviewPrevious"]
+        XCTAssertTrue(previous.waitForExistence(timeout: 4))
+        previous.tap()
+        XCTAssertEqual(advance.label, "Start recap")
+
+        app.buttons["yearInReviewSummary"].tap()
+        let share = app.descendants(matching: .any)["yearInReviewShare"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 8))
+        XCTAssertEqual(advance.label, "Done")
+        advance.tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 8))
+
+        launch(startURL: "littlewindows://profile/00000000-0000-0000-0000-000000000101/today", additionalEnvironment: [
+            "LITTLE_WINDOWS_RECAP_DATE": july.ISO8601Format()
+        ])
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 8))
+        XCTAssertFalse(banner.exists)
+    }
+
     func testDogTodayShowsAllEnabledCareCategories() {
         continueAfterFailure = false
 
