@@ -92,6 +92,7 @@ private struct BackupEnvelope: Codable {
     var medicationRefillTasks: [MedicationRefillTaskDTO]?
     var medicationDoseRecords: [MedicationDoseRecordDTO]?
     var medicationSupplyLogs: [MedicationSupplyLogDTO]?
+    var books: [BookRecord]?
 }
 
 private struct CaregiverIdentityDTO: Codable {
@@ -1088,7 +1089,7 @@ enum CareDataExportProfileScope: Equatable {
 }
 
 enum DataExportImportService {
-    private static let currentBackupVersion = 30
+    private static let currentBackupVersion = 31
     private static let recoveryBackupLimit = 3
 
     static func exportData(
@@ -2190,7 +2191,8 @@ enum DataExportImportService {
             medicationReconciliations: medicationReconciliations,
             medicationRefillTasks: medicationRefillTasks,
             medicationDoseRecords: medicationDoseRecords,
-            medicationSupplyLogs: medicationSupplyLogs
+            medicationSupplyLogs: medicationSupplyLogs,
+            books: try context.fetch(FetchDescriptor<BookEntry>()).compactMap { $0.record }
         )
         if profileScope == .familyShared {
             let sharedProfileIDs = Set(
@@ -2282,6 +2284,7 @@ enum DataExportImportService {
             envelope.medicationRefillTasks = envelope.medicationRefillTasks?.filter { $0.profileID.map(sharedProfileIDs.contains) == true }
             envelope.medicationDoseRecords = envelope.medicationDoseRecords?.filter { $0.profileID.map(sharedProfileIDs.contains) == true }
             envelope.medicationSupplyLogs = envelope.medicationSupplyLogs?.filter { $0.profileID.map(sharedProfileIDs.contains) == true }
+            envelope.books = envelope.books?.filter { sharedProfileIDs.contains($0.profileID) }
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -2822,6 +2825,9 @@ enum DataExportImportService {
                 careEventID: value.careEventID,
                 updatedAt: value.updatedAt
             ))
+        }
+        for book in envelope.books ?? [] {
+            context.insert(BookEntry(book))
         }
         for value in envelope.medicationSupplyLogs ?? [] {
             guard let profileID = value.profileID ?? fallbackProfileID else { continue }
@@ -3600,6 +3606,7 @@ enum DataExportImportService {
         }
         try deleteAll(PredictionFactor.self, context: context)
         try deleteAllProfileScoped(MedicationSupplyLog.self, context: context, preservingProfileIDs: preservingProfileIDs)
+        try deleteAllProfileScoped(BookEntry.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(MedicationDoseRecord.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(MedicationPlanRevision.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(MedicationReconciliation.self, context: context, preservingProfileIDs: preservingProfileIDs)
@@ -3792,6 +3799,7 @@ enum DataExportImportService {
         envelope.medicationSupplyLogs = envelope.medicationSupplyLogs?.filter {
             $0.profileID.map(excludedProfileIDs.contains) != true
         }
+        envelope.books = envelope.books?.filter { !excludedProfileIDs.contains($0.profileID) }
     }
 
     @MainActor
@@ -4299,6 +4307,14 @@ enum DataExportImportService {
                     .map { (profile.id, $0) }
             }
         )
+        let books = envelope.books ?? []
+        guard Set(books.map(\.id)).count == books.count,
+              books.allSatisfy({ book in
+                  let type = profileTypesByID[book.profileID]
+                  return (type == .child || type == .adult) && book.isValid
+              }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let sleepConditionsAreValid = envelope.events.allSatisfy { event in
             guard let data = event.sleepConditionsData else { return true }
             guard EventType.normalized(rawValue: event.typeRawValue) == .sleep,

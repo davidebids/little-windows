@@ -2,7 +2,7 @@
 
 **Effective date: August 16, 2026**
 
-**Last updated: October 18, 2026**
+**Last updated: December 16, 2026**
 
 Little Windows is a local-first home organizer and optional care tracker for children, adults, and dogs. This policy explains how information is handled when you use the Little Windows app, its widgets, Live Activities, shortcuts, and Apple Watch companion (collectively, **Little Windows**).
 
@@ -12,6 +12,7 @@ Little Windows is a local-first home organizer and optional care tracker for chi
 - Little Windows does not send your care data to the developer and does not use a developer-operated app server.
 - Little Windows does not include advertising SDKs, third-party analytics SDKs, or cross-app tracking.
 - Optional Apple services—including iCloud, CloudKit sharing, Maps, WeatherKit, notifications, widgets, Live Activities, and Watch connectivity—process limited information needed to provide the features you choose.
+- Optional book lookups send search terms or ISBNs to Open Library and request covers from its image service.
 - You control data export, Family Sync participation, and deletion from within the app.
 
 ## Information You May Enter
@@ -59,6 +60,14 @@ If enabled, Family Sync uses Apple's CloudKit sharing features. Accepted caregiv
 Family Sync is separate from Apple Family Sharing membership. Review the people who have access before sharing sensitive information. Removing someone from a share stops future access through that share, but it cannot remove copies they previously exported or saved.
 
 Apple processes information used by iCloud and CloudKit under [Apple's Privacy Policy](https://www.apple.com/legal/privacy/).
+
+## Books
+
+Local bookshelf searches and ISBN checks work on your device. If you choose to scan, the camera reads book barcodes on the device. Little Windows does not save or upload camera frames. Pending stack ISBNs may be retained locally for scene restoration.
+
+If you choose an online lookup, Open Library receives the ISBNs or search text you provide. Cover requests use a catalog image identifier. These services also receive normal connection information, including your IP address. The app does not attach your profile, care history, notes, or photos to these requests. Avoid including personal details in online searches.
+
+Saved books, covers, locations, favorites, quantities, and notes follow the profile’s sync, backup, and deletion settings. People with access to a shared profile can see its books and wishlist. Sharing a wishlist separately sends only the text shown in the preview, which recipients can keep. It grants no profile access.
 
 ## Apple Maps and WeatherKit
 

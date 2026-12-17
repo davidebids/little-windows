@@ -94,6 +94,7 @@ enum SyncDiagnosticsService {
             + orphanedProfileScopedCount(MedicationSchedulePhase.self, profileIDs: profileIDs, context: context)
             + orphanedProfileScopedCount(MedicationDoseRecord.self, profileIDs: profileIDs, context: context)
             + orphanedProfileScopedCount(MedicationSupplyLog.self, profileIDs: profileIDs, context: context)
+            + orphanedProfileScopedCount(BookEntry.self, profileIDs: profileIDs, context: context)
 
         let duplicateChildProfiles = Dictionary(grouping: profiles.filter {
             !$0.isArchived
@@ -125,6 +126,7 @@ enum SyncDiagnosticsService {
                 SyncDiagnosticCount(name: "Medication phases", count: medicationPhaseCount),
                 SyncDiagnosticCount(name: "Medication doses", count: medicationDoseCount),
                 SyncDiagnosticCount(name: "Medication supply logs", count: medicationSupplyLogCount),
+                SyncDiagnosticCount(name: "Books", count: count(BookEntry.self, context: context)),
                 SyncDiagnosticCount(name: "Households", count: count(Household.self, context: context)),
                 SyncDiagnosticCount(name: "Food stores", count: count(FoodStore.self, context: context)),
                 SyncDiagnosticCount(name: "Store sections", count: count(FoodStoreSection.self, context: context)),

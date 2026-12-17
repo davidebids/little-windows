@@ -1237,10 +1237,26 @@ struct MilestonesView: View {
         )
     }
 
+    private func booksLink(_ profile: CareProfile) -> some View {
+        NavigationLink {
+            BooksView(profile: profile).id(profile.id)
+        } label: {
+            compactCareRow(
+                title: "Books",
+                subtitle: "Library, wishlist, and barcode scanner",
+                systemImage: "books.vertical.fill",
+                tint: .indigo
+            )
+        }
+        .accessibilityIdentifier("care.books")
+    }
+
     @ViewBuilder
     private var adultCareSection: some View {
         if let profile, profile.profileType == .adult {
             Section {
+                booksLink(profile)
+
                 NavigationLink {
                     MedicationsView(profile: profile)
                 } label: {
@@ -1298,6 +1314,8 @@ struct MilestonesView: View {
     private var childCareSection: some View {
         if let profile, profile.profileType == .child {
             Section {
+                booksLink(profile)
+
                 if profile.profileType.capabilities.supportsMedications {
                     NavigationLink {
                         MedicationsView(profile: profile)

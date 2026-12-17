@@ -344,6 +344,7 @@ final class ProfileService: ObservableObject {
         deleteProfileScopedRecords(of: MedicationRefillTask.self, profileID: profileID, context: context)
         deleteProfileScopedRecords(of: MedicationDoseRecord.self, profileID: profileID, context: context)
         deleteProfileScopedRecords(of: MedicationSupplyLog.self, profileID: profileID, context: context)
+        deleteProfileScopedRecords(of: BookEntry.self, profileID: profileID, context: context)
         deleteProfileScopedRecords(of: SleepPredictionRecord.self, profileID: profileID, context: context)
         deleteProfileScopedRecords(of: MilestoneEntry.self, profileID: profileID, context: context)
         deleteProfileScopedRecords(of: HouseholdAttentionAcknowledgement.self, profileID: profileID, context: context)
@@ -620,6 +621,11 @@ enum ProfileDuplicateRepairService {
             context: context
         ) else { return nil }
         if hasMedicationSupplyLogs { return true }
+        guard let hasBooks = hasRecord(
+            FetchDescriptor<BookEntry>(predicate: #Predicate { $0.profileID == profileID }),
+            context: context
+        ) else { return nil }
+        if hasBooks { return true }
         guard let hasPredictions = hasRecord(
             FetchDescriptor<SleepPredictionRecord>(predicate: #Predicate { $0.profileID == profileID }),
             context: context

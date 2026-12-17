@@ -2,6 +2,16 @@
 
 Little Windows integrates with WidgetKit, ActivityKit, App Intents, App Shortcuts, deep links, local notifications, App Groups, WatchConnectivity, an Apple Watch companion, and iOS 18 Control Center controls. The iPhone app remains the single writer for SwiftData history; extensions and system surfaces pass commands back to it and read lightweight snapshots.
 
+## Profile books
+
+**Care → Books** is available to child and adult profiles. VisionKit scans EAN-13 barcodes after an explicit camera request. Typed ISBNs, manual titles, local shelf search and quantity changes work without camera access or a network. Only explicit searches or lookups contact Open Library. Search returns works, while grouped ISBN requests ask for specific editions. Covers are downsampled before storing them. The ISBN endpoint is a legacy API, so keep manual entry and retest lookup availability before release.
+
+Backup version 31 adds an optional books collection. Family Sync uses existing per-ID family entities scoped to opted-in profiles. Independent offline additions can produce two IDs with the same ISBN, which the library flags for review. Update all participating builds before validating. Private CloudKit requires creating, inspecting, and deploying the new BookEntry schema with its cover field before release. A simulator build does not verify either sync path.
+
+1. On a simulator, add a title-only book, mark a wish owned, edit a copy count, and check that the same ISBN on a different profile stays independent. Verify the Books row is absent on dog profiles.
+2. On an approved test device with disposable data, check camera denial, a second scan of the same ISBN, several queued codes, an interrupted lookup, a missing cover, and two editions with the same title. Confirm no reading event is created.
+3. On two signed test devices, verify additions, edits, deletion and offline concurrent scans for a shared child. Check that a private adult’s books stay private after a refresh and verify the wishlist preview excludes notes and locations. Test backup replacement only in a disposable simulator store.
+
 ## Included surfaces
 
 - Active Timer widget: small, medium, Lock Screen rectangular, and Lock Screen inline, with an add-profile state when no care profile is active.
