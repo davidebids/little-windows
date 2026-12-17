@@ -83,7 +83,9 @@ private enum MilestoneTimelineItem: Identifiable {
     }
 }
 
-private enum CareNavigationRoute: Hashable {
+enum CareNavigationRoute: Hashable {
+    case books(profileID: UUID)
+    case book(profileID: UUID, bookID: UUID)
     case food(FoodRoute)
     case medications
 
@@ -196,6 +198,18 @@ struct CareView: View {
     @ViewBuilder
     private func careDestination(for route: CareNavigationRoute) -> some View {
         switch route {
+        case .books(let profileID):
+            if let profile, profile.id == profileID, profile.profileType != .dog {
+                BooksView(profile: profile)
+            } else {
+                CareUnavailableView()
+            }
+        case .book(let profileID, let bookID):
+            if let profile, profile.id == profileID, profile.profileType != .dog {
+                BookDetails(bookID: bookID, profileID: profileID)
+            } else {
+                CareUnavailableView()
+            }
         case .medications:
             if let profile {
                 MedicationsView(profile: profile)
@@ -338,6 +352,10 @@ struct CareView: View {
     }
 
     private func correctUnavailableRoute() {
+        if case .books(let profileID) = path.first, profile?.id != profileID || profile?.profileType == .dog {
+            path.removeAll()
+            return
+        }
         guard path.contains(where: { $0.foodRoute?.isSolidsWorkspaceRoute == true }) else { return }
         if solidsAccessLevel == .hidden || profile?.profileType != .child {
             path.removeLast(path.count)
@@ -1238,9 +1256,7 @@ struct MilestonesView: View {
     }
 
     private func booksLink(_ profile: CareProfile) -> some View {
-        NavigationLink {
-            BooksView(profile: profile).id(profile.id)
-        } label: {
+        NavigationLink(value: CareNavigationRoute.books(profileID: profile.id)) {
             compactCareRow(
                 title: "Books",
                 subtitle: "Library, wishlist, and barcode scanner",

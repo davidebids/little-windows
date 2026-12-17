@@ -58,8 +58,23 @@ struct BookScanView: View {
             if !restoring && (!batch || restored) && (!review || codes.isEmpty) && (batch || codes.isEmpty) {
                 capture
             }
-            if let notice { Text(notice).font(.callout).foregroundStyle(.secondary) }
+            if let notice, !review {
+                Label(notice, systemImage: "info.circle").font(.subheadline).foregroundStyle(.secondary)
+            }
             if !codes.isEmpty {
+                if batch && review {
+                    let existing = codes.filter { known[$0] != nil }.count
+                    let remaining = codes.count - ready.count - existing
+                    VStack(alignment: .leading, spacing: 14) {
+                        AppSectionHeader(title: "Review stack", subtitle: shelf.label)
+                        HStack(alignment: .top, spacing: 8) {
+                            count(ready.count, "Ready", "checkmark.circle.fill", .green)
+                            count(existing, "On shelf", "books.vertical.fill", .indigo)
+                            count(remaining, "To check", "exclamationmark.circle.fill", .orange)
+                        }
+                        if let notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+                    }.bookCardRow()
+                }
                 Section {
                     if !unknown.isEmpty {
                         Button {
@@ -67,39 +82,38 @@ struct BookScanView: View {
                             lookingUp = true
                         } label: {
                             if lookingUp { ProgressView("Looking up books…") }
-                            else { Label("Look up \(unknown.count) online", systemImage: "magnifyingglass") }
+                            else {
+                                BookActionLabel(title: "Look up \(unknown.count) online", subtitle: "Open Library", icon: "globe", tint: .blue)
+                            }
                         }.disabled(lookingUp)
                     }
                     if batch {
-                        Button(review ? "Resume scanning" : "Review stack (\(codes.count))") { review.toggle() }
+                        Button {
+                            review.toggle()
+                        } label: {
+                            BookActionLabel(title: review ? "Resume scanning" : "Review stack (\(codes.count))",
+                                            icon: review ? "barcode.viewfinder" : "square.stack.fill", tint: .teal)
+                        }
                         let owned = codes.filter { code in
                             guard let matches = known[code], matches.count == 1 else { return false }
                             return matches.first?.shelf == .owned
                         }
                         if review && !owned.isEmpty {
-                            Button("Skip already owned (\(owned.count))") {
-                                remove(Set(owned))
+                            Button { remove(Set(owned)) } label: {
+                                BookActionLabel(title: "Skip already owned (\(owned.count))", icon: "forward.fill")
                             }.disabled(lookingUp)
                         }
-                        Button("Clear stack", role: .destructive) { confirmClear = true }
-                            .disabled(lookingUp)
                     } else {
-                        Button("Check another book") { codes.removeAll(); results.removeAll(); notice = nil }
-                            .disabled(lookingUp)
+                        Button("Check another book", systemImage: "barcode.viewfinder") {
+                            codes.removeAll(); results.removeAll(); notice = nil
+                        }.disabled(lookingUp)
                     }
                 } footer: {
-                    Text("Checking saved ISBNs stays on this device. Online lookup sends unknown ISBNs to Open Library. Check the suggested editions before saving.")
-                }
-                if batch && review {
-                    Section("Review") {
-                        LabeledContent("Ready to save", value: String(ready.count))
-                        LabeledContent("Already on a shelf", value: String(codes.filter { known[$0] != nil }.count))
-                        LabeledContent("Needs lookup or details", value: String(unknown.count))
-                        let uncertain = codes.filter { known[$0] == nil && results[$0] != nil }.count - ready.count
-                        if uncertain > 0 { LabeledContent("Check edition", value: String(uncertain)) }
+                    if !unknown.isEmpty {
+                        Text("Only online lookups send ISBNs to Open Library. Check the suggested editions before saving.")
                     }
                 }
-                Section(batch ? "Scanned for \(shelf.label)" : "On this profile") {
+                Section {
                     ForEach(codes.reversed(), id: \.self) { code in
                         resultRow(code, reviewData: reviewData)
                             .swipeActions {
@@ -108,17 +122,29 @@ struct BookScanView: View {
                                 }
                             }
                     }
+                } header: {
+                    AppSectionHeader(title: batch ? "Scanned books" : "On this profile", subtitle: batch ? "\(codes.count)" : nil)
                 }
             }
         }
+        .bookListStyle()
         .navigationTitle(batch ? "Scan stack" : "Check a book")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            if batch && !codes.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Clear stack", systemImage: "trash", role: .destructive) { confirmClear = true }
+                        .disabled(lookingUp)
+                }
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if batch && review && !ready.isEmpty {
-                Button("Save \(ready.count) to \(shelf.label)", action: save)
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(lookingUp)
-                    .frame(maxWidth: .infinity).padding().background(.bar)
+                Button(action: save) {
+                    Text("Save \(ready.count) to \(shelf.label)").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(AppTheme.accent).controlSize(.large).disabled(lookingUp)
+                .padding().background(.bar)
             }
         }
         .onAppear { visible = true }
@@ -143,6 +169,16 @@ struct BookScanView: View {
             } }
         }
         .bookError($error)
+    }
+
+    private func count(_ value: Int, _ label: String, _ symbol: String, _ tint: Color) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            Text("\(value)").font(.title2.bold().monospacedDigit())
+            Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private func restore() async {
@@ -206,7 +242,7 @@ struct BookScanView: View {
             } else if cameraFailed {
                 Text("Camera unavailable. Enter the printed ISBN below or check camera access in Settings.")
             } else {
-                Button("Start camera", systemImage: "barcode.viewfinder") {
+                Button {
                     Task {
                         guard DataScannerViewController.isSupported,
                               await AVCaptureDevice.requestAccess(for: .video),
@@ -216,12 +252,14 @@ struct BookScanView: View {
                         }
                         camera = true
                     }
+                } label: {
+                    BookActionLabel(title: "Start camera", subtitle: "Scan the barcode on the back cover", icon: "barcode.viewfinder", tint: .teal)
                 }
             }
             HStack {
                 TextField("Enter ISBN-10 or ISBN-13", text: $typed)
                     .keyboardType(.asciiCapable).autocorrectionDisabled().onSubmit { captureCode(typed) }
-                Button(batch ? "Queue" : "Check") { captureCode(typed) }.disabled(typed.isEmpty)
+                Button(batch ? "Queue" : "Check") { captureCode(typed) }.buttonStyle(.bordered).disabled(typed.isEmpty)
             }
         } footer: {
             Text(batch ? "Scan one barcode at a time. Swipe a queued book to remove it." : "Scanning checks both shelves without adding a book.")
@@ -235,9 +273,10 @@ struct BookScanView: View {
                     BookDetails(bookID: match.id, profileID: profileID)
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(match.shelf == .wishlist ? "On wishlist" : "Already owned").font(.caption.bold())
+                        Label(match.shelf == .wishlist ? "On wishlist" : "Already owned",
+                              systemImage: match.shelf == .wishlist ? "bookmark.fill" : "checkmark.circle.fill")
+                            .font(.caption.bold()).foregroundStyle(match.shelf == .wishlist ? Color.indigo : .green)
                         BookTile(book: entries.first(where: { $0.id == match.id })?.record ?? match)
-                        if !match.location.isEmpty { Text(match.location).font(.caption) }
                     }
                 }
             }

@@ -4587,7 +4587,7 @@ private struct SleepMiniPlanTimelineRow: View {
     }
 }
 
-private struct QuickActionButtonLabel: View {
+struct QuickActionButtonLabel: View {
     var title: String
     var detail: String? = nil
     var subtitle: String? = nil

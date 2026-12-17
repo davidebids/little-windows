@@ -14,7 +14,15 @@ struct BooksView: View {
     @State private var format = ""
     @State private var language = ""
     @State private var pendingCount = 0
-    @State private var organizing: [BookRecord] = []
+    @State private var organizing: Selection?
+    @State private var showingAdd = false
+    @State private var nextPanel: Panel?
+    @FocusState private var searchFocused: Bool
+    private struct Selection: Identifiable {
+        let id = UUID()
+        let books: [BookRecord]
+        let shelf: BookShelf
+    }
     @State private var order = Order.recent
     @State private var panel: Panel?
     @AppStorage("books.listLayout") private var listLayout = false
@@ -22,7 +30,7 @@ struct BooksView: View {
 
     private enum Order: String, CaseIterable { case recent = "Recently added", title = "Title", author = "Author" }
     private enum Panel: String, Identifiable {
-        case check, batch, search, manual, share, organize, duplicates, transfer
+        case check, batch, search, manual, share, duplicates, transfer
         var id: String { rawValue }
     }
 
@@ -45,17 +53,14 @@ struct BooksView: View {
         let repeated = Set(Dictionary(grouping: all.filter { !$0.isbn.isEmpty }, by: \.isbn)
             .filter { $0.value.count > 1 }.keys)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                AppSectionHeader(title: profile.name, subtitle: profile.isSharedWithFamily ? "Family Sync profile" : "Private profile")
+            VStack(alignment: .leading, spacing: 12) {
+                if !searchFocused && query.isEmpty { header }
+                search
                 Picker("Shelf", selection: $shelf) {
                     ForEach(BookShelf.allCases, id: \.self) { section in
                         Text("\(section.label) (\(all.filter { $0.shelf == section }.count))").tag(section)
                     }
                 }.pickerStyle(.segmented)
-                ViewThatFits(in: .horizontal) {
-                    HStack { actions }
-                    VStack { actions }
-                }
                 if !repeated.isEmpty {
                     Button {
                         panel = .duplicates
@@ -90,12 +95,17 @@ struct BooksView: View {
                     }
                 } else {
                     let rows = listLayout || textSize.isAccessibilitySize
-                    LazyVGrid(columns: [GridItem(rows ? .flexible() : .adaptive(minimum: 104), spacing: 14)], alignment: .leading, spacing: 18) {
+                    LazyVGrid(columns: [GridItem(rows ? .flexible() : .adaptive(minimum: 104), spacing: 15, alignment: .top)], alignment: .leading, spacing: rows ? 10 : 18) {
                         ForEach(books) { book in
-                            NavigationLink {
-                                BookDetails(bookID: book.id, profileID: profile.id)
-                            } label: {
-                                BookTile(book: sources[book.id]?.record ?? book, row: rows, repeated: repeated.contains(book.isbn))
+                            NavigationLink(value: CareNavigationRoute.book(profileID: profile.id, bookID: book.id)) {
+                                if rows {
+                                    HStack {
+                                        BookTile(book: sources[book.id]?.record ?? book, repeated: repeated.contains(book.isbn))
+                                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                                    }.padding(12).appSurface(cornerRadius: 16)
+                                } else {
+                                    BookTile(book: sources[book.id]?.record ?? book, row: false, repeated: repeated.contains(book.isbn))
+                                }
                             }.buttonStyle(.plain)
                         }
                     }
@@ -104,7 +114,13 @@ struct BooksView: View {
         }
         .background(AppTheme.background)
         .navigationTitle("Books")
-        .searchable(text: $query, prompt: "Title, author, ISBN, series, or location")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(AppTheme.accent)
+        .scrollDismissesKeyboard(.interactively)
+        .appActionSheet(isPresented: $showingAdd, title: "Add a book", message: "\(profile.name) · \(shelf.label)",
+                        systemImage: "books.vertical.fill", options: addOptions, onDismiss: {
+            if let nextPanel { panel = nextPanel; self.nextPanel = nil }
+        })
         .toolbar {
             if shelf == .wishlist && all.contains(where: { $0.shelf == .wishlist }) {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -115,12 +131,18 @@ struct BooksView: View {
         }
         .onChange(of: profiles.selectedProfileID) { _, current in
             guard current != profile.id else { return }
+            nextPanel = nil
+            showingAdd = false
+            organizing = nil
             panel = nil
             dismiss()
         }
         .onAppear { refreshPending() }
         .onChange(of: shelf) { clearFilters(); refreshPending() }
-        .sheet(item: $panel, onDismiss: { refreshPending(); organizing = [] }) { selection in
+        .sheet(item: $organizing) { selection in
+            NavigationStack { BookOrganizer(profileID: profile.id, books: selection.books, shelf: selection.shelf) }
+        }
+        .sheet(item: $panel, onDismiss: refreshPending) { selection in
             NavigationStack {
                 switch selection {
                 case .check, .batch:
@@ -129,31 +151,79 @@ struct BooksView: View {
                 case .manual: BookEditor(value: BookRecord(profileID: profile.id, shelf: shelf))
                 case .share: WishlistShare(profileID: profile.id)
                 case .duplicates: BookDuplicateReview(profileID: profile.id)
-                case .organize: BookOrganizer(profileID: profile.id, books: organizing, shelf: shelf)
                 case .transfer: BookTransfer(profile: profile, shelf: shelf)
                 }
             }
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        Button { panel = .check } label: {
-            Label("Check a book", systemImage: "barcode.viewfinder").frame(maxWidth: .infinity)
-        }.buttonStyle(.bordered)
-        Button { panel = .batch } label: {
-            Label(pendingCount == 0 ? "Scan stack" : "Resume (\(pendingCount))", systemImage: "plus.viewfinder").frame(maxWidth: .infinity)
-        }.buttonStyle(.borderedProminent)
+    private var header: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                BookSymbol(icon: "books.vertical.fill", size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(profile.name)’s library").font(.title3.bold())
+                    Label(profile.isSharedWithFamily ? "Family Sync profile" : "Private profile",
+                          systemImage: profile.isSharedWithFamily ? "person.2.fill" : "lock.fill")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            Divider()
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4),
+                                     count: textSize.isAccessibilitySize ? 2 : 4), spacing: 10) {
+                shortcut("Check a book", "barcode.viewfinder", .teal, .check)
+                shortcut(pendingCount == 0 ? "Scan stack" : "Resume (\(pendingCount))",
+                         "square.stack.3d.up.fill", .indigo, .batch)
+                shortcut("Find online", "globe", .blue, .search)
+                shortcut("Manual", "square.and.pencil", .orange, .manual)
+            }
+        }
+        .padding(16)
+        .appSurface()
+    }
+
+    private func shortcut(_ title: String, _ icon: String, _ color: Color, _ target: Panel) -> some View {
+        Button { panel = target } label: {
+            QuickActionButtonLabel(title: title, icon: icon, color: color)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var search: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Title, author, ISBN, or location", text: $query)
+                .font(.subheadline)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searchFocused)
+                .accessibilityLabel("Search books")
+            if searchFocused || !query.isEmpty {
+                Button { query = ""; searchFocused = false } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 13).frame(minHeight: 44)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(AppTheme.line, lineWidth: 0.5) }
     }
 
     private var addMenu: some View {
-        Menu {
-            Button("Scan or enter ISBN", systemImage: "barcode.viewfinder") { panel = .check }
-            Button("Scan stack", systemImage: "square.stack") { panel = .batch }
-            Button("Search online", systemImage: "magnifyingglass") { panel = .search }
-            Button("Enter manually", systemImage: "square.and.pencil") { panel = .manual }
-            Divider()
-            Button("Import and export CSV", systemImage: "doc.text") { panel = .transfer }
-        } label: { Label("Add book", systemImage: "plus") }
+        Button("Add book", systemImage: "plus") { showingAdd = true }
+    }
+
+    private var addOptions: [AppActionSheetOption] {
+        [
+            .init(title: "Scan or enter ISBN", subtitle: "Check both shelves before adding", systemImage: "barcode.viewfinder", tint: .teal) { nextPanel = .check },
+            .init(title: pendingCount > 0 ? "Resume stack (\(pendingCount))" : "Scan stack",
+                  subtitle: "Review several books together", systemImage: "square.stack.3d.up.fill") { nextPanel = .batch },
+            .init(title: "Search online", subtitle: "Find a title, author, or ISBN", systemImage: "globe", tint: .blue) { nextPanel = .search },
+            .init(title: "Enter manually", subtitle: "Add a title without a barcode", systemImage: "square.and.pencil", tint: .orange) { nextPanel = .manual },
+            .init(title: "Import and export CSV", subtitle: "Transfer a collection", systemImage: "doc.text.fill", tint: .green) { nextPanel = .transfer }
+        ]
     }
 
     private var hasFilters: Bool { favorites || !location.isEmpty || !format.isEmpty || !language.isEmpty }
@@ -172,11 +242,11 @@ struct BooksView: View {
     private func controls(all: [BookRecord], displayed: [BookRecord]) -> some View {
         let items = all.filter { $0.shelf == shelf }
         return HStack {
-            Text(displayed.count == 1 ? "1 book" : "\(displayed.count) books").font(.headline)
+            AppSectionHeader(title: displayed.count == 1 ? "1 book" : "\(displayed.count) books")
             Spacer()
             Button { favorites.toggle() } label: {
                 Label("Favorites", systemImage: favorites ? "heart.fill" : "heart")
-                    .labelStyle(.iconOnly).foregroundStyle(favorites ? Color.pink : Color.secondary)
+                    .labelStyle(.iconOnly).foregroundStyle(favorites ? Color.pink : Color.secondary).frame(width: 36, height: 40).contentShape(Rectangle())
             }.accessibilityValue(favorites ? "On" : "Off")
             Menu {
                 Picker("Sort", selection: $order) {
@@ -187,12 +257,11 @@ struct BooksView: View {
                 filterMenu("Format", items.map(\.format), $format)
                 filterMenu("Language", items.map(\.language), $language)
             } label: {
-                Label("Sort and filter", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly)
+                Label("Sort and filter", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly).frame(width: 36, height: 40).contentShape(Rectangle())
             }
             Button("Organize") {
-                organizing = displayed
-                panel = .organize
-            }.disabled(displayed.isEmpty)
+                organizing = Selection(books: displayed, shelf: shelf)
+            }.font(.subheadline.weight(.semibold)).disabled(displayed.isEmpty)
         }.controlSize(.regular)
     }
 
@@ -223,6 +292,55 @@ struct BooksView: View {
     }
 }
 
+struct BookSymbol: View {
+    let icon: String
+    var tint: Color = AppTheme.accent
+    var size: CGFloat = 36
+
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.31))
+            .accessibilityHidden(true)
+    }
+}
+
+struct BookActionLabel: View {
+    let title: String
+    var subtitle: String? = nil
+    let icon: String
+    var tint: Color = AppTheme.accent
+
+    var body: some View {
+        HStack(spacing: 11) {
+            BookSymbol(icon: icon, tint: tint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(Color.secondary) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 3).contentShape(Rectangle())
+    }
+}
+
+extension View {
+    func bookListStyle() -> some View {
+        listSectionSpacing(16)
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.background)
+            .tint(AppTheme.accent)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    func bookCardRow() -> some View {
+        padding(16).appSurface().listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
+
 struct BookCover: View {
     let book: BookRecord
     var body: some View {
@@ -234,7 +352,19 @@ struct BookCover: View {
                     let tones: [Color] = [.indigo, .teal, .orange, .purple, .pink, .blue]
                     let tone = tones[Int(book.id.uuid.0) % tones.count]
                     RoundedRectangle(cornerRadius: 6).fill(tone.gradient)
-                        .overlay { Image(systemName: "book.fill").foregroundStyle(.white) }
+                        .overlay {
+                            GeometryReader { geo in
+                                VStack(spacing: 7) {
+                                    Image(systemName: "book.fill").font(.system(size: geo.size.width * 0.24))
+                                    if geo.size.width > 70 {
+                                        Text(book.title)
+                                            .font(.system(size: geo.size.width * 0.13, weight: .bold, design: .serif))
+                                            .lineLimit(4).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                                    }
+                                }.foregroundStyle(.white).padding(8)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                            }
+                        }
                         .overlay(alignment: .leading) { Color.black.opacity(0.1).frame(width: 5) }
                 }
             }
@@ -252,13 +382,24 @@ struct BookTile: View {
         let layout = row ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
         layout {
             BookCover(book: book).frame(width: row ? 48 : nil)
+                .overlay(alignment: .topTrailing) {
+                    if book.favorite && !row {
+                        Image(systemName: "heart.fill").font(.caption.bold()).foregroundStyle(.pink)
+                            .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
+                            .padding(5).accessibilityLabel("Favorite")
+                    }
+                }
             VStack(alignment: .leading, spacing: 3) {
                 Text(book.title).font(.subheadline.weight(.semibold)).lineLimit(row ? nil : 2)
                 if !book.author.isEmpty { Text(book.author).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                 HStack(spacing: 5) {
-                    if book.favorite { Image(systemName: "heart.fill").foregroundStyle(.pink).accessibilityLabel("Favorite") }
+                    if book.favorite && row { Image(systemName: "heart.fill").foregroundStyle(.pink).accessibilityLabel("Favorite") }
                     if book.quantity > 1 { Text("×\(book.quantity)") }
-                    if !book.format.isEmpty { Text(book.format).lineLimit(1) }
+                    if !book.format.isEmpty && (row || book.author.isEmpty) { Text(book.format).lineLimit(1) }
+                    if row && !book.location.isEmpty {
+                        Image(systemName: "mappin")
+                        Text(book.location).lineLimit(1)
+                    }
                 }.font(.caption).foregroundStyle(.secondary)
                 if repeated { Label("Repeated ISBN", systemImage: "exclamationmark.triangle").font(.caption) }
             }
@@ -267,6 +408,7 @@ struct BookTile: View {
 }
 
 struct BookDetails: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query private var matches: [BookEntry]
@@ -282,34 +424,62 @@ struct BookDetails: View {
         Group {
             if let book = matches.first?.record {
                 List {
-                    VStack(spacing: 10) {
-                        BookCover(book: book).frame(width: 135)
-                        Text(book.title).font(.title2.bold())
-                        if !book.author.isEmpty { Text(book.author).foregroundStyle(.secondary) }
-                    }.multilineTextAlignment(.center).frame(maxWidth: .infinity).listRowBackground(Color.clear)
-                    Section {
-                        Button(book.shelf == .wishlist ? "Mark owned" : "Add another copy", systemImage: "books.vertical") {
-                            var changed = book
-                            if book.shelf == .wishlist { changed.shelf = .owned } else { changed.quantity += 1 }
-                            update(changed, original: book)
-                        }.disabled(book.quantity >= 999 && book.shelf == .owned)
-                        Button(book.favorite ? "Remove favorite" : "Add to favorites", systemImage: book.favorite ? "heart.fill" : "heart") {
-                            var changed = book
-                            changed.favorite.toggle()
-                            update(changed, original: book)
+                    VStack(alignment: .leading, spacing: 16) {
+                        let layout = textSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                            : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
+                        layout {
+                            BookCover(book: book).frame(width: 110)
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: book.shelf == .owned ? "books.vertical.fill" : "bookmark.fill")
+                                    Text(book.shelf.label)
+                                }.font(.caption.weight(.semibold)).foregroundStyle(AppTheme.accent)
+                                Text(book.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                                if !book.author.isEmpty { Text(book.author).font(.subheadline).foregroundStyle(.secondary) }
+                                if !book.format.isEmpty { Text(book.format).font(.caption).foregroundStyle(.secondary) }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        Divider()
+                        HStack(spacing: 12) {
+                            Button {
+                                var changed = book
+                                if book.shelf == .wishlist { changed.shelf = .owned } else { changed.quantity += 1 }
+                                update(changed, original: book)
+                            } label: {
+                                Label(book.shelf == .wishlist ? "Mark owned" : "Add another copy",
+                                      systemImage: book.shelf == .wishlist ? "checkmark.circle" : "plus")
+                                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 30)
+                            }.buttonStyle(.borderedProminent).disabled(book.quantity >= 999 && book.shelf == .owned)
+                            Button {
+                                var changed = book
+                                changed.favorite.toggle()
+                                update(changed, original: book)
+                            } label: {
+                                Image(systemName: book.favorite ? "heart.fill" : "heart")
+                                    .font(.title3).frame(width: 44, height: 44)
+                                    .background(.pink.opacity(0.11), in: Circle())
+                            }.buttonStyle(.plain).foregroundStyle(.pink)
+                                .accessibilityLabel(book.favorite ? "Remove favorite" : "Add to favorites")
+                        }
+                    }.bookCardRow()
+                    if book.shelf == .owned || ![book.location, book.series, book.language, book.isbn].allSatisfy(\.isEmpty) {
+                        Section {
+                            if book.shelf == .owned { detail("Copies", String(book.quantity), "books.vertical.fill", .indigo) }
+                            if !book.location.isEmpty { detail("Location", book.location, "mappin.and.ellipse", .teal) }
+                            if !book.series.isEmpty { detail("Series", book.series, "square.stack.fill", .orange) }
+                            if !book.language.isEmpty { detail("Language", book.language, "globe", .blue) }
+                            if !book.isbn.isEmpty { detail("ISBN", book.isbn, "barcode", .secondary).textSelection(.enabled) }
+                        } header: { AppSectionHeader(title: "Book details") }
+                    }
+                    if !book.notes.isEmpty {
+                        Section { Text(book.notes) } header: { AppSectionHeader(title: "Notes") }
                     }
                     Section {
-                        if book.shelf == .owned { LabeledContent("Copies", value: String(book.quantity)) }
-                        if !book.location.isEmpty { LabeledContent("Location", value: book.location) }
-                        if !book.series.isEmpty { LabeledContent("Series", value: book.series) }
-                        if !book.format.isEmpty { LabeledContent("Format", value: book.format) }
-                        if !book.language.isEmpty { LabeledContent("Language", value: book.language) }
-                        if !book.isbn.isEmpty { LabeledContent("ISBN", value: book.isbn).textSelection(.enabled) }
-                        if !book.notes.isEmpty { Text(book.notes) }
+                        Button("Delete book", systemImage: "trash", role: .destructive) { deleting = book }
+                            .tint(.red)
                     }
-                    Button("Delete book", role: .destructive) { deleting = book }
-                }.navigationTitle(book.shelf.label)
+                }.bookListStyle().navigationTitle("Book details")
                 .toolbar { Button("Edit") { editing = book } }
             } else { ContentUnavailableView("Book unavailable", systemImage: "book.closed") }
         }.navigationBarTitleDisplayMode(.inline)
@@ -320,6 +490,17 @@ struct BookDetails: View {
                 catch { self.error = error.localizedDescription }
             }
         }.bookError($error)
+    }
+
+    private func detail(_ label: String, _ value: String, _ icon: String, _ tint: Color) -> some View {
+        LabeledContent {
+            Text(value).font(.subheadline)
+        } label: {
+            HStack {
+                Image(systemName: icon).foregroundStyle(tint).frame(width: 24)
+                Text(label).font(.subheadline.weight(.medium))
+            }
+        }.labeledContentStyle(AdaptiveLabeledContentStyle()).padding(.vertical, 3)
     }
 
     private func update(_ value: BookRecord, original: BookRecord) {
@@ -380,28 +561,33 @@ struct BookEditor: View {
                 Picker("Shelf", selection: $draft.shelf) {
                     ForEach(BookShelf.allCases, id: \.self) { Text($0.label).tag($0) }
                 }.pickerStyle(.segmented)
-                HStack {
-                    BookCover(book: draft).frame(width: 62)
-                    VStack(alignment: .leading) {
+                HStack(spacing: 18) {
+                    BookCover(book: draft).frame(width: 76)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Book cover").font(.headline)
                         PhotosPicker(selection: $photo, matching: .images) {
-                            Label("Choose cover", systemImage: "photo")
+                            Label(draft.cover == nil ? "Choose cover" : "Change cover", systemImage: "photo").font(.subheadline.weight(.medium))
                         }.buttonStyle(.borderless)
                         if loadingPhoto { ProgressView() }
                         if draft.cover != nil {
                             Button("Remove cover", role: .destructive) {
                                 photo = nil
                                 draft.cover = nil
-                            }.buttonStyle(.borderless)
+                            }.buttonStyle(.borderless).font(.subheadline)
                         }
                     }
-                }
-                TextField("Title (required)", text: $draft.title, axis: .vertical)
-                TextField("Author", text: $draft.author)
-                TextField("ISBN", text: $draft.isbn).keyboardType(.asciiCapable).autocorrectionDisabled()
+                }.padding(.vertical, 5)
             }
+            Section {
+                field("Title", prompt: "Required", text: $draft.title)
+                field("Author", text: $draft.author)
+                field("ISBN", prompt: "ISBN-10 or ISBN-13", text: $draft.isbn).keyboardType(.asciiCapable).autocorrectionDisabled()
+            } header: { AppSectionHeader(title: "Book information") }
             if code != nil {
                 Section {
-                    Button("Look up missing details", systemImage: "magnifyingglass") { fetchingDetails = true }
+                    Button { fetchingDetails = true } label: {
+                        BookActionLabel(title: "Look up missing details", icon: "magnifyingglass", tint: .blue)
+                    }
                         .disabled(fetchingDetails || loadingPhoto)
                     if fetchingDetails { ProgressView("Looking up ISBN…") }
                     if let lookupMessage { Text(lookupMessage).font(.footnote) }
@@ -439,21 +625,22 @@ struct BookEditor: View {
                 }
             }
             Section {
-                TextField("Series", text: $draft.series)
-                TextField("Format, such as board book", text: $draft.format)
-                TextField("Language", text: $draft.language)
+                field("Series", text: $draft.series)
+                field("Format", prompt: "Board book, hardcover…", text: $draft.format)
+                field("Language", text: $draft.language)
                 if draft.shelf == .owned {
                     Stepper("Copies  \(draft.quantity)", value: $draft.quantity, in: 1...999)
-                    TextField("Shelf or location", text: $draft.location)
+                    field("Location", prompt: "Room or shelf", text: $draft.location)
                 }
-                Toggle("Favorite", isOn: $draft.favorite)
+                Toggle(isOn: $draft.favorite) { Label("Favorite", systemImage: "heart.fill").tint(.pink) }
                 TextField("Notes", text: $draft.notes, axis: .vertical).lineLimit(2...6)
             } header: {
-                Text("Details")
+                AppSectionHeader(title: "Details")
             } footer: {
                 Text("If this profile is shared, family members with access can see these details, including notes.")
             }
         }
+        .bookListStyle()
         .navigationTitle(original == nil ? "Add book" : "Edit book")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -506,6 +693,15 @@ struct BookEditor: View {
         .bookError($error)
     }
 
+    private func field(_ label: String, prompt: String = "Optional", text: Binding<String>) -> some View {
+        LabeledContent {
+            TextField(label, text: text, prompt: Text(prompt), axis: .vertical)
+                .multilineTextAlignment(.trailing).font(.subheadline)
+        } label: {
+            Text(label).font(.subheadline.weight(.medium))
+        }.labeledContentStyle(AdaptiveLabeledContentStyle()).padding(.vertical, 4)
+    }
+
     private func save() {
         var value = draft
         value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -543,10 +739,15 @@ private struct BookSearch: View {
     var body: some View {
         List {
             Section {
-                TextField("Title, author, or ISBN", text: $text).submitLabel(.search).onSubmit(search)
-                    .disabled(loading)
-                    .onChange(of: text) { results = []; message = nil }
-                Button("Search online", action: search).disabled(loading || text.isEmpty)
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Title, author, or ISBN", text: $text).submitLabel(.search).onSubmit(search)
+                        .disabled(loading)
+                        .onChange(of: text) { results = []; message = nil }
+                }
+                Button(action: search) {
+                    BookActionLabel(title: "Search online", subtitle: "Open Library", icon: "globe", tint: .blue)
+                }.disabled(loading || text.isEmpty)
                 if loading { ProgressView() }
                 if let message { Text(message).foregroundStyle(.secondary) }
             } footer: {
@@ -560,17 +761,17 @@ private struct BookSearch: View {
                         if !Task.isCancelled { loading = false; draft = book }
                     }
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(result.title).font(.headline)
-                        Text(result.author).font(.subheadline).foregroundStyle(.secondary)
-                    }
+                    BookActionLabel(title: result.title, subtitle: result.author, icon: "book.closed.fill")
                 }.disabled(loading)
             }
-            Button("Enter manually") {
+            Button {
                 let isbn = BookISBN.normalized(text)
                 draft = BookRecord(profileID: profileID, title: isbn == nil ? text : "", isbn: isbn ?? "", shelf: shelf)
+            } label: {
+                BookActionLabel(title: "Enter manually", subtitle: "Add without an online lookup", icon: "square.and.pencil", tint: .orange)
             }.disabled(loading)
         }
+        .bookListStyle()
         .navigationTitle("Find a book")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         .onDisappear { lookup?.cancel() }
@@ -607,25 +808,39 @@ private struct WishlistShare: View {
 
     var body: some View {
         let wishes = entries.compactMap(\.summary)
-        let preview = wishes.filter { selection.contains($0.id) }.map(\.wishlistLine).joined(separator: "\n\n")
+        let selected = wishes.filter { selection.contains($0.id) }
+        let preview = selected.map(\.wishlistLine).joined(separator: "\n\n")
         List {
             Section {
-                Button("Select all") { selection = Set(wishes.map(\.id)) }
+                Button(selected.count == wishes.count ? "Deselect all" : "Select all") {
+                    selection = selected.count == wishes.count ? [] : Set(wishes.map(\.id))
+                }.disabled(wishes.isEmpty)
                 ForEach(wishes) { book in
                     Button {
                         if !selection.insert(book.id).inserted { selection.remove(book.id) }
                     } label: {
-                        Label(book.title, systemImage: selection.contains(book.id) ? "checkmark.circle.fill" : "circle")
-                    }
+                        HStack(spacing: 12) {
+                            Image(systemName: selection.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selection.contains(book.id) ? AppTheme.accent : Color.secondary)
+                            BookTile(book: entries.first(where: { $0.id == book.id })?.record ?? book)
+                        }
+                    }.buttonStyle(.plain).accessibilityAddTraits(selection.contains(book.id) ? .isSelected : [])
                 }
+            } header: {
+                AppSectionHeader(title: "Choose books", subtitle: "\(selected.count) selected")
             } footer: {
                 Text("This sends a static list. Recipients get no profile access or future updates.")
             }
             if !preview.isEmpty {
-                Section("Preview") {
-                    Text(preview)
-                    ShareLink(item: preview) { Label("Share list", systemImage: "square.and.arrow.up") }
-                }
+                Section { Text(preview).font(.subheadline) } header: { AppSectionHeader(title: "Preview") }
+            }
+        }
+        .bookListStyle()
+        .safeAreaInset(edge: .bottom) {
+            if !preview.isEmpty {
+                ShareLink(item: preview) {
+                    Label("Share list (\(selected.count))", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).tint(AppTheme.accent).controlSize(.large).padding().background(.bar)
             }
         }
         .navigationTitle("Share wishlist")

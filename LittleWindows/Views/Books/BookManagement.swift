@@ -8,7 +8,16 @@ struct BookOrganizer: View {
     let shelf: BookShelf
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Query private var entries: [BookEntry]
     @State private var selected = Set<UUID>()
+
+    init(profileID: UUID, books: [BookRecord], shelf: BookShelf) {
+        self.profileID = profileID
+        self.books = books
+        self.shelf = shelf
+        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == profileID })
+    }
+
     @State private var location = ""
     @State private var error: String?
     @State private var confirm = false
@@ -27,10 +36,16 @@ struct BookOrganizer: View {
     }
 
     var body: some View {
+        let sources = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         List {
             Section {
-                Picker("Change", selection: $action) {
+                Picker(selection: $action) {
                     ForEach(actions, id: \.self) { Text($0.rawValue).tag($0) }
+                } label: {
+                    HStack(spacing: 10) {
+                        BookSymbol(icon: "slider.horizontal.3")
+                        Text("Change").font(.subheadline.weight(.medium))
+                    }
                 }
                 if action == .location {
                     TextField("Shelf or location", text: $location)
@@ -44,23 +59,22 @@ struct BookOrganizer: View {
                     Button {
                         if !selected.insert(book.id).inserted { selected.remove(book.id) }
                     } label: {
-                        HStack {
+                        HStack(spacing: 12) {
                             Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
-                            VStack(alignment: .leading) {
-                                Text(book.title).foregroundStyle(.primary)
-                                Text([book.author, book.format, book.language, book.isbn, book.location]
-                                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }.accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
+                                .foregroundStyle(selected.contains(book.id) ? AppTheme.accent : Color.secondary)
+                            BookTile(book: sources[book.id]?.record ?? book)
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("books.organize.\(book.id.uuidString)")
+                    .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
                 }
             } header: {
-                Text("\(shelf.label) · \(selected.count) selected")
+                AppSectionHeader(title: shelf.label, subtitle: "\(selected.count) selected")
             }
         }
         .navigationTitle("Organize books")
-        .navigationBarTitleDisplayMode(.inline)
+        .bookListStyle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
@@ -124,8 +138,10 @@ struct BookDuplicateReview: View {
                                 }
                             }
                         }
-                        Button("Combine entries", systemImage: "arrow.triangle.merge") {
+                        Button {
                             combining = BookConsolidation(entries: (groups[code] ?? []).compactMap(\.record))
+                        } label: {
+                            BookActionLabel(title: "Combine entries", subtitle: "Review details and copy count", icon: "arrow.triangle.merge")
                         }
                     }
                 }
@@ -133,7 +149,7 @@ struct BookDuplicateReview: View {
         }
         .sheet(item: $combining) { CombineBooksView(group: $0) }
         .navigationTitle("Review duplicates")
-        .navigationBarTitleDisplayMode(.inline)
+        .bookListStyle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
 }
@@ -192,7 +208,7 @@ private struct CombineBooksView: View {
                 }
             }
             .navigationTitle("Combine books")
-            .navigationBarTitleDisplayMode(.inline)
+            .bookListStyle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .confirmationDialog("Replace \(group.entries.count) entries with the combined book?",
                                 isPresented: $confirming, titleVisibility: .visible) {
@@ -248,11 +264,12 @@ struct BookTransfer: View {
         List {
             if let status { Label(status, systemImage: "checkmark.circle").foregroundStyle(.green) }
             Section {
-                Button("Choose CSV file", systemImage: "square.and.arrow.down") { importing = true }
-                    .disabled(busy)
+                Button { importing = true } label: {
+                    BookActionLabel(title: "Choose CSV file", subtitle: "Preview before adding books", icon: "square.and.arrow.down.fill", tint: .teal)
+                }.disabled(busy)
                 if busy { ProgressView("Checking books…") }
             } header: {
-                Text("Add books to \(name)")
+                AppSectionHeader(title: "Import books", subtitle: name)
             } footer: {
                 Text("Use a UTF-8 CSV with a Title column. Optional columns include Author, ISBN, Series, Format, Language, Shelf, Copies, and Favorite. Blank shelves use \(shelf.label). Bulk import leaves existing entries unchanged.")
             }
@@ -302,16 +319,18 @@ struct BookTransfer: View {
                 }
             }
             Section {
-                Button("Export both shelves", systemImage: "square.and.arrow.up") {
+                Button {
                     file = BookCSVDocument(books: entries.compactMap(\.summary))
                     exporting = true
+                } label: {
+                    BookActionLabel(title: "Export both shelves", subtitle: "\(entries.count) books", icon: "square.and.arrow.up.fill")
                 }.disabled(entries.isEmpty || busy)
             } footer: {
                 Text("CSV excludes notes, locations, covers, and profile details. Use the JSON backup in Settings for a complete backup.")
             }
         }
         .navigationTitle("Import and export")
-        .navigationBarTitleDisplayMode(.inline)
+        .bookListStyle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .sheet(item: $reviewing) { book in
             NavigationStack {
