@@ -102,3 +102,48 @@ extension BookService {
         guard PersistenceService.save(context: context) else { throw BookError.save }
     }
 }
+
+/// Two caregivers may each scan the same physical copy while offline.
+/// The user chooses the primary record and physical count before saving.
+struct BookConsolidation: Identifiable {
+    let id = UUID()
+    let entries: [BookRecord]
+
+    var suggestedCount: Int {
+        entries.filter { $0.shelf == .owned }.map(\.quantity).max() ?? 1
+    }
+
+    func preview(keeping id: UUID, copies: Int) throws -> BookRecord {
+        guard entries.count > 1, Set(entries.map(\.id)).count == entries.count,
+              var result = entries.first(where: { $0.id == id }), !result.isbn.isEmpty,
+              (1...999).contains(copies),
+              entries.allSatisfy({ $0.profileID == result.profileID && $0.isbn == result.isbn && $0.isValid })
+        else { throw BookError.invalid }
+        var notes = [result.notes].filter { !$0.isEmpty }
+        for entry in entries where entry.id != id {
+            result.fillDetails(from: entry)
+            if entry.shelf == .owned { result.shelf = .owned }
+            if result.location.isEmpty { result.location = entry.location }
+            if entry.favorite { result.favorite = true }
+            if !entry.notes.isEmpty, !notes.contains(entry.notes) { notes.append(entry.notes) }
+        }
+        result.quantity = result.shelf == .owned ? copies : 1
+        result.notes = notes.joined(separator: "\n\n")
+        return result
+    }
+}
+
+extension BookService {
+    static func consolidate(_ group: BookConsolidation, keeping id: UUID, copies: Int, context: ModelContext) throws {
+        let result = try group.preview(keeping: id, copies: copies)
+        let current = try library(result.profileID, context: context).filter { $0.isbn == result.isbn }
+        let expected = Dictionary(uniqueKeysWithValues: group.entries.map { ($0.id, $0) })
+        guard current.count == expected.count, Set(current.map(\.id)).count == current.count,
+              current.allSatisfy({ expected[$0.id] != nil && expected[$0.id] == $0.record }),
+              let primary = current.first(where: { $0.id == id }) else { throw BookError.changed }
+        primary.apply(result)
+        primary.updatedAt = Date()
+        for other in current where other.id != id { context.delete(other) }
+        guard PersistenceService.save(context: context) else { throw BookError.save }
+    }
+}

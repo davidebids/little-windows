@@ -191,7 +191,9 @@ final class BookLibraryTests: XCTestCase {
         ]
         let data = Data(lines.joined(separator: "\r\n").utf8)
         let plan = try BookCSV.preview(data, profileID: id, shelf: .owned, existing: [existing])
-        XCTAssertEqual(plan.skipped.count, 4)
+        XCTAssertEqual(plan.skipped.count, 3)
+        XCTAssertEqual(plan.similar.map(\.isbn), ["9798217144952"])
+        XCTAssertEqual(plan.similar.first?.title, "a book!")
         XCTAssertEqual(plan.books.map(\.title), ["Blue, \"Sky\"", "Handmade"])
         XCTAssertEqual(plan.books.first?.author, "A\nB")
         XCTAssertEqual(plan.books.first?.quantity, 2)
@@ -245,5 +247,123 @@ final class BookLibraryTests: XCTestCase {
         XCTAssertEqual(first.notes, "Gift")
         XCTAssertThrowsError(try BookService.organize(before, profileID: child.id, change: .favorite(true), context: context))
         XCTAssertFalse(first.favorite)
+    }
+
+    func testLinkingAnEditionRetainsTheWishAndItsPrivateDetails() throws {
+        let profile = UUID()
+        let wish = BookRecord(profileID: profile, title: "A Story!", format: "Board book", notes: "Gift",
+                              shelf: .wishlist, favorite: true, cover: Data([7]))
+        var candidate = BookRecord(profileID: profile, title: "A story", author: "Author", isbn: "0-306-40615-2",
+                                   location: "Shelf", notes: "Signed", cover: Data([1]))
+        let linked = try XCTUnwrap(wish.linking(candidate))
+        XCTAssertEqual(linked.id, wish.id)
+        XCTAssertEqual(linked.createdAt, wish.createdAt)
+        XCTAssertEqual(linked.shelf, .owned)
+        XCTAssertEqual(linked.isbn, "9780306406157")
+        XCTAssertEqual(linked.title, wish.title)
+        XCTAssertEqual(linked.author, candidate.author)
+        XCTAssertEqual(linked.cover, wish.cover)
+        XCTAssertEqual(linked.location, candidate.location)
+        XCTAssertEqual(linked.format, wish.format)
+        XCTAssertEqual(linked.notes, "Gift\n\nSigned")
+        XCTAssertTrue(linked.favorite)
+        candidate.isbn = "9780804429573"
+        XCTAssertNil(linked.linking(candidate))
+        candidate.title = "Unrelated"
+        XCTAssertNil(wish.linking(candidate))
+        candidate.title = wish.title
+        candidate.profileID = UUID()
+        XCTAssertNil(wish.linking(candidate))
+    }
+
+    func testMalformedCatalogEntryDoesNotDiscardOtherScans() throws {
+        let response = Data(#"{"ISBN:9780306406157":{"authors":[]},"ISBN:9780804429573":{"title":"Second"}}"#.utf8)
+        let hits = try BookCatalog.decodeEditions(response, isbns: ["9780306406157", "9780804429573"])
+        XCTAssertEqual(hits.map(\.title), ["Second"])
+    }
+
+    func testFamilyBookMergePreservesIndependentChangesAndConverges() throws {
+        let profile = UUID()
+        let wish = BookRecord(profileID: profile, title: "A Story", shelf: .wishlist, cover: Data([1]))
+        func snapshot(_ books: [BookRecord]?, shared: Bool = true) throws -> Data {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            var json: [String: Any] = [
+                "profiles": shared ? [["id": profile.uuidString]] : [],
+                "version": books == nil ? 30 : 31
+            ]
+            if let books { json["books"] = try JSONSerialization.jsonObject(with: encoder.encode(books)) }
+            return try JSONSerialization.data(withJSONObject: json)
+        }
+        let base = try snapshot([wish])
+        func merged(_ local: Data, _ remote: Data) throws -> [BookRecord] {
+            let data = try DataExportImportService.mergeFamilySyncData(
+                base: base, local: local, remote: remote, localChangedAt: nil, remoteChangedAt: nil
+            )
+            let payloads = try DataExportImportService.familySyncEntityPayloads(from: data)
+            let rebuilt = try DataExportImportService.familySyncData(template: base, entityPayloads: payloads)
+            struct Books: Decodable { var books: [BookRecord] }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(Books.self, from: rebuilt).books
+        }
+        var first = wish
+        first.shelf = .owned
+        first.cover = nil
+        first.notes = "First"
+        var second = wish
+        second.location = "Shelf"
+        second.notes = "Second"
+        second.updatedAt = first.updatedAt.addingTimeInterval(5)
+        let combined = try XCTUnwrap(merged(snapshot([first]), snapshot([second])).first)
+        XCTAssertEqual(combined.notes, "Second")
+        XCTAssertEqual(combined.location, "Shelf")
+        XCTAssertEqual(combined.shelf, .owned)
+        XCTAssertNil(combined.cover)
+        second.updatedAt = first.updatedAt
+        XCTAssertEqual(try merged(snapshot([first]), snapshot([second])), try merged(snapshot([second]), snapshot([first])))
+        XCTAssertEqual(try merged(base, snapshot(nil)).first?.id, wish.id)
+        XCTAssertTrue(try merged(base, snapshot([])).isEmpty)
+        let extra = BookRecord(profileID: profile, title: "Offline")
+        XCTAssertTrue(try merged(snapshot([first, extra]), snapshot([], shared: false)).isEmpty)
+    }
+
+    @MainActor
+    func testCombiningRepeatedScansIsAtomicAndKeepsSelectedCopyCount() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let child = CareProfile(name: "Test Child")
+        let adult = CareProfile(profileType: .adult, name: "Test Adult")
+        context.insert(child)
+        context.insert(adult)
+        let first = BookRecord(profileID: child.id, title: "First", isbn: "9780306406157",
+                               notes: "Gift", shelf: .wishlist, favorite: true)
+        let second = BookRecord(profileID: child.id, title: "Second", isbn: first.isbn, location: "Shelf",
+                                notes: "Signed", quantity: 2, cover: Data([8]))
+        let other = BookRecord(profileID: adult.id, title: "Independent", isbn: first.isbn)
+        let duplicate = BookEntry(second)
+        for entry in [BookEntry(first), duplicate, BookEntry(other)] { context.insert(entry) }
+        try context.save()
+        let group = BookConsolidation(entries: [first, second])
+        XCTAssertEqual(group.suggestedCount, 2)
+        let mixed = BookConsolidation(entries: [first, other])
+        XCTAssertThrowsError(try BookService.consolidate(mixed, keeping: first.id, copies: 1, context: context))
+        duplicate.notes = "Changed"
+        try context.save()
+        XCTAssertThrowsError(try BookService.consolidate(group, keeping: first.id, copies: 2, context: context))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BookEntry>()), 3)
+        let refreshed = BookConsolidation(entries: [first, try XCTUnwrap(duplicate.record)])
+        try BookService.consolidate(refreshed, keeping: first.id, copies: 3, context: context)
+        let stored = try context.fetch(FetchDescriptor<BookEntry>()).compactMap(\.record)
+        XCTAssertEqual(stored.count, 2)
+        XCTAssertTrue(stored.contains(other))
+        let combined = try XCTUnwrap(stored.first { $0.id == first.id })
+        XCTAssertEqual(combined.title, first.title)
+        XCTAssertEqual(combined.notes, "Gift\n\nChanged")
+        XCTAssertEqual(combined.cover, second.cover)
+        XCTAssertEqual(combined.location, second.location)
+        XCTAssertTrue(combined.favorite)
+        XCTAssertEqual(combined.shelf, .owned)
+        XCTAssertEqual(combined.quantity, 3)
     }
 }

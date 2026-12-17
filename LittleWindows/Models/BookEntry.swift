@@ -69,6 +69,36 @@ struct BookRecord: Codable, Identifiable, Equatable {
             .filter { $0.isLetter || $0.isNumber }
     }
 
+    /// Fill missing catalog data without replacing a custom title, cover or other edits.
+    mutating func fillDetails(from edition: BookRecord) {
+        guard edition.profileID == profileID, let code = BookISBN.normalized(edition.isbn),
+              isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || BookISBN.normalized(isbn) == code else { return }
+        isbn = code
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = edition.title }
+        if author.isEmpty { author = edition.author }
+        if series.isEmpty { series = edition.series }
+        if format.isEmpty { format = edition.format }
+        if language.isEmpty { language = edition.language }
+        if cover == nil { cover = edition.cover }
+    }
+
+    /// Only an explicit choice in the editor can link a scanned edition to a saved title.
+    func linking(_ candidate: BookRecord) -> BookRecord? {
+        guard id != candidate.id, profileID == candidate.profileID,
+              let code = BookISBN.normalized(candidate.isbn),
+              isbn == code || (isbn.isEmpty && !titleKey.isEmpty && titleKey == candidate.titleKey) else { return nil }
+        var result = self
+        result.fillDetails(from: candidate)
+        if candidate.shelf == .owned { result.shelf = .owned }
+        result.favorite = favorite || candidate.favorite
+        result.quantity = max(quantity, candidate.quantity)
+        if result.location.isEmpty { result.location = candidate.location }
+        if !candidate.notes.isEmpty && candidate.notes != notes {
+            result.notes = [notes, candidate.notes].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        return result
+    }
+
     var wishlistLine: String {
         [title, author, format, language, isbn].filter { !$0.isEmpty }.joined(separator: " · ")
     }

@@ -50,12 +50,12 @@ struct BookScanView: View {
             if cacheWarning {
                 Section {
                     Text("This stack couldn’t be saved on this device. Finish reviewing before closing.")
-                    if restored { Button("Retry saving stack", action: persist) }
+                    if restored { Button("Retry saving stack", action: persist).disabled(lookingUp) }
                     Button("Discard pending scans", role: .destructive) { confirmClear = true }
                 }
             }
             if restoring { ProgressView("Restoring stack…") }
-            if !restoring && (!batch || restored) && !review && (batch || codes.isEmpty) {
+            if !restoring && (!batch || restored) && (!review || codes.isEmpty) && (batch || codes.isEmpty) {
                 capture
             }
             if let notice { Text(notice).font(.callout).foregroundStyle(.secondary) }
@@ -72,6 +72,15 @@ struct BookScanView: View {
                     }
                     if batch {
                         Button(review ? "Resume scanning" : "Review stack (\(codes.count))") { review.toggle() }
+                        let owned = codes.filter { code in
+                            guard let matches = known[code], matches.count == 1 else { return false }
+                            return matches.first?.shelf == .owned
+                        }
+                        if review && !owned.isEmpty {
+                            Button("Skip already owned (\(owned.count))") {
+                                remove(Set(owned))
+                            }.disabled(lookingUp)
+                        }
                         Button("Clear stack", role: .destructive) { confirmClear = true }
                             .disabled(lookingUp)
                     } else {
@@ -95,7 +104,7 @@ struct BookScanView: View {
                         resultRow(code, reviewData: reviewData)
                             .swipeActions {
                                 if batch {
-                                    Button("Remove", role: .destructive) { remove(code) }
+                                    Button("Remove", role: .destructive) { remove([code]) }
                                 }
                             }
                     }
@@ -129,7 +138,7 @@ struct BookScanView: View {
         .task(id: lookingUp) { await lookup(unknown) }
         .sheet(item: $draft) { book in
             NavigationStack { BookEditor(value: book) {
-                remove(book.isbn)
+                remove([book.isbn])
                 if !batch { dismiss() }
             } }
         }
@@ -232,6 +241,15 @@ struct BookScanView: View {
                     }
                 }
             }
+            if matches.count == 1, let wish = matches.first, wish.shelf == .wishlist {
+                Button("Mark owned · \(wish.title)", systemImage: "checkmark.circle") {
+                    do {
+                        try BookService.organize([wish], profileID: profileID, change: .received, context: context)
+                        remove([code])
+                        notice = "Moved \(wish.title) to Owned."
+                    } catch { self.error = error.localizedDescription }
+                }.buttonStyle(.borderless)
+            }
         } else if let book = results[code] {
             VStack(alignment: .leading, spacing: 8) {
                 BookTile(book: book)
@@ -289,9 +307,11 @@ struct BookScanView: View {
         } catch { cacheWarning = true }
     }
 
-    private func remove(_ code: String) {
-        codes.removeAll { $0 == code }
-        results[code] = nil
+    private func remove(_ removed: Set<String>) {
+        codes.removeAll { removed.contains($0) }
+        for code in removed { results[code] = nil }
+        failed.subtract(removed)
+        if codes.isEmpty { review = false }
         notice = nil
         persist()
     }
@@ -301,9 +321,7 @@ struct BookScanView: View {
         do {
             try BookService.add(books, profileID: profileID, context: context, requireDistinctTitles: true)
             let saved = Set(books.map(\.isbn))
-            codes.removeAll { saved.contains($0) }
-            results = results.filter { !saved.contains($0.key) }
-            persist()
+            remove(saved)
             notice = "Saved \(books.count) to \(shelf.label)."
             if codes.isEmpty && !cacheWarning { dismiss() }
         } catch { self.error = error.localizedDescription }

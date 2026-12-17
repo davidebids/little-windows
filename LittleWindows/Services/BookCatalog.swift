@@ -8,13 +8,19 @@ actor BookCatalog {
     private let session = URLSession(configuration: .ephemeral)
     private var nextRequest = Date.distantPast
 
+    /// One incomplete catalog entry should not discard the rest of a stack.
+    private struct CatalogItem<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+    }
+
     private struct Search: Decodable {
         struct Work: Decodable {
             let title: String
             let author_name: [String]?
             let cover_i: Int?
         }
-        let docs: [Work]
+        let docs: [CatalogItem<Work>]
     }
 
     private struct Edition: Decodable {
@@ -53,9 +59,11 @@ actor BookCatalog {
             .init(name: "limit", value: "15")
         ])
         // Search returns works. Choosing an arbitrary edition's ISBN would cause false matches.
-        return try JSONDecoder().decode(Search.self, from: data).docs.map {
-            Suggestion(title: $0.title, author: $0.author_name?.joined(separator: ", ") ?? "",
-                       isbn: "", coverID: $0.cover_i)
+        let works = try JSONDecoder().decode(Search.self, from: data).docs.compactMap(\.value)
+        return works.compactMap { work in
+            guard !work.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return Suggestion(title: work.title, author: work.author_name?.joined(separator: ", ") ?? "",
+                              isbn: "", coverID: work.cover_i)
         }
     }
 
@@ -72,9 +80,10 @@ actor BookCatalog {
     }
 
     static func decodeEditions(_ data: Data, isbns: [String]) throws -> [Suggestion] {
-        let editions = try JSONDecoder().decode([String: Edition].self, from: data)
+        let editions = try JSONDecoder().decode([String: CatalogItem<Edition>].self, from: data)
         return isbns.compactMap { isbn in
-            guard let item = editions["ISBN:" + isbn], !item.title.isEmpty else { return nil }
+            guard let item = editions["ISBN:" + isbn]?.value,
+                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             let coverID = item.cover?.medium.flatMap { URL(string: $0)?.lastPathComponent }
                 .flatMap { $0.split(separator: "-").first.flatMap { Int($0) } }
             return Suggestion(title: item.title, author: item.authors?.map(\.name).joined(separator: ", ") ?? "",

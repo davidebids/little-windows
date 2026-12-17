@@ -90,6 +90,7 @@ struct BookOrganizer: View {
 }
 
 struct BookDuplicateReview: View {
+    @State private var combining: BookConsolidation?
     let profileID: UUID
     @Query private var entries: [BookEntry]
     @Environment(\.dismiss) private var dismiss
@@ -105,7 +106,7 @@ struct BookDuplicateReview: View {
             if groups.isEmpty {
                 ContentUnavailableView("No repeated ISBNs", systemImage: "checkmark.circle")
             } else {
-                Text("Compare entries from both shelves. If you have multiple copies, update the quantity on the book you want to keep before deleting another entry.")
+                Text("Compare both shelves. Combine repeated scans of one edition, or edit an incorrect ISBN.")
                     .font(.callout).foregroundStyle(.secondary)
                 ForEach(groups.keys.sorted(), id: \.self) { code in
                     Section("ISBN \(code)") {
@@ -123,13 +124,87 @@ struct BookDuplicateReview: View {
                                 }
                             }
                         }
+                        Button("Combine entries", systemImage: "arrow.triangle.merge") {
+                            combining = BookConsolidation(entries: (groups[code] ?? []).compactMap(\.record))
+                        }
                     }
                 }
             }
         }
+        .sheet(item: $combining) { CombineBooksView(group: $0) }
         .navigationTitle("Review duplicates")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+    }
+}
+
+private struct CombineBooksView: View {
+    let group: BookConsolidation
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var keeping: UUID
+    @State private var copies: Int
+    @State private var confirming = false
+    @State private var error: String?
+
+    init(group: BookConsolidation) {
+        self.group = group
+        let primary = group.entries.first { $0.shelf == .owned } ?? group.entries.first
+        _keeping = State(initialValue: primary?.id ?? group.id)
+        _copies = State(initialValue: group.suggestedCount)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(group.entries) { book in
+                        Button {
+                            keeping = book.id
+                        } label: {
+                            HStack {
+                                Image(systemName: keeping == book.id ? "checkmark.circle.fill" : "circle")
+                                VStack(alignment: .leading) {
+                                    BookTile(book: book)
+                                    Text([book.shelf.label, book.location, book.series, book.language, book.notes]
+                                        .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
+                                }.foregroundStyle(.primary)
+                            }
+                        }.accessibilityAddTraits(keeping == book.id ? .isSelected : [])
+                    }
+                } header: {
+                    Text("Choose the entry to keep")
+                } footer: {
+                    Text("The selected entry wins when details or covers differ. Missing details are filled from the others. Notes and favorites are combined.")
+                }
+                if let result = try? group.preview(keeping: keeping, copies: copies) {
+                    Section("Combined entry · \(result.shelf.label)") {
+                        BookTile(book: result)
+                        if result.shelf == .owned {
+                            Stepper("Total physical copies  \(copies)", value: $copies, in: 1...999)
+                        }
+                        if !result.location.isEmpty { LabeledContent("Location", value: result.location) }
+                        if !result.series.isEmpty { LabeledContent("Series", value: result.series) }
+                        if !result.language.isEmpty { LabeledContent("Language", value: result.language) }
+                        if !result.notes.isEmpty { Text(result.notes) }
+                        Button("Combine entries", role: .destructive) { confirming = true }
+                    }
+                }
+            }
+            .navigationTitle("Combine books")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .confirmationDialog("Replace \(group.entries.count) entries with the combined book?",
+                                isPresented: $confirming, titleVisibility: .visible) {
+                Button("Combine and remove duplicates", role: .destructive) {
+                    do {
+                        try BookService.consolidate(group, keeping: keeping, copies: copies, context: context)
+                        dismiss()
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+            .bookError($error)
+        }
     }
 }
 
@@ -156,6 +231,7 @@ struct BookTransfer: View {
     @State private var exporting = false
     @State private var busy = false
     @State private var preview: BookCSV.Preview?
+    @State private var reviewing: BookRecord?
     @State private var error: String?
     @State private var status: String?
     @State private var file: BookCSVDocument?
@@ -178,7 +254,7 @@ struct BookTransfer: View {
             } header: {
                 Text("Add books to \(name)")
             } footer: {
-                Text("Use a UTF-8 CSV with a Title column. Optional columns include Author, ISBN, Series, Format, Language, Shelf, Copies, and Favorite. Blank shelves use \(shelf.label). Existing entries stay unchanged.")
+                Text("Use a UTF-8 CSV with a Title column. Optional columns include Author, ISBN, Series, Format, Language, Shelf, Copies, and Favorite. Blank shelves use \(shelf.label). Bulk import leaves existing entries unchanged.")
             }
             if let plan = preview {
                 Section("Review import") {
@@ -199,8 +275,30 @@ struct BookTransfer: View {
                             ForEach(plan.skipped.indices, id: \.self) { index in Text(plan.skipped[index]).font(.footnote) }
                         }
                     }
-                    Button("Add \(plan.books.count) books", action: save).disabled(plan.books.isEmpty || busy)
-                    Button("Cancel import", role: .cancel) { preview = nil }
+                    if !plan.books.isEmpty {
+                        Button("Add \(plan.books.count) books", action: save).disabled(busy)
+                    }
+                    Button(status == nil ? "Cancel import" : "Close preview", role: .cancel) { preview = nil }
+                }
+                if !plan.similar.isEmpty {
+                    Section {
+                        ForEach(plan.similar) { book in
+                            Button { reviewing = book } label: {
+                                VStack(alignment: .leading) {
+                                    Text(book.title)
+                                    Text([book.shelf.label, book.author, book.format, book.language, book.isbn]
+                                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.disabled(!plan.books.isEmpty)
+                        }
+                    } header: {
+                        Text("Similar titles (\(plan.similar.count))")
+                    } footer: {
+                        Text(plan.books.isEmpty
+                             ? "Open a title to compare it with saved entries before adding a different edition."
+                             : "Add the ready books first. Then you can compare these titles one by one.")
+                    }
                 }
             }
             Section {
@@ -215,6 +313,14 @@ struct BookTransfer: View {
         .navigationTitle("Import and export")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .sheet(item: $reviewing) { book in
+            NavigationStack {
+                BookEditor(value: book) {
+                    preview?.similar.removeAll { $0.id == book.id }
+                    status = "Saved the reviewed entry."
+                }
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             switch result {
             case .failure(let issue): error = issue.localizedDescription
@@ -255,7 +361,8 @@ struct BookTransfer: View {
         do {
             try BookService.add(plan.books, profileID: profileID, context: context, requireDistinctTitles: true)
             status = "Added \(plan.books.count) books. Skipped \(plan.skipped.count)."
-            preview = nil
+            if plan.similar.isEmpty { preview = nil }
+            else { preview?.books = [] }
         } catch { self.error = error.localizedDescription }
     }
 }

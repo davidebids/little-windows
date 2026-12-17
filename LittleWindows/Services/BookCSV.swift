@@ -17,6 +17,7 @@ enum BookCSV {
 
     struct Preview {
         var books: [BookRecord] = []
+        var similar: [BookRecord] = []
         var skipped: [String] = []
     }
 
@@ -86,7 +87,8 @@ enum BookCSV {
             } else if !code.isEmpty && isbns.contains(code) {
                 plan.skipped.append("Row \(number) · \(title) · Repeated ISBN")
             } else if titles.contains(book.titleKey) {
-                plan.skipped.append("Row \(number) · \(title) · Similar title, review individually")
+                if !code.isEmpty { isbns.insert(code) }
+                plan.similar.append(book)
             } else {
                 if !code.isEmpty { isbns.insert(code) }
                 titles.insert(book.titleKey)

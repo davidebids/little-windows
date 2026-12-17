@@ -3946,12 +3946,18 @@ enum DataExportImportService {
 
         for key in collectionKeys {
             let baseRecords = recordsByID(baseObject?[key])
-            let localRecords = recordsByID(localObject[key])
-            let remoteRecords = recordsByID(remoteObject[key])
+            // A pre-library snapshot cannot express a book deletion.
+            let localRecords = key == "books" && localObject[key] == nil && intValue(localObject["version"]) < 31
+                ? baseRecords : recordsByID(localObject[key])
+            let remoteRecords = key == "books" && remoteObject[key] == nil && intValue(remoteObject["version"]) < 31
+                ? baseRecords : recordsByID(remoteObject[key])
             let allIDs = Set(baseRecords.keys)
                 .union(localRecords.keys)
                 .union(remoteRecords.keys)
             let values = allIDs.compactMap { id -> [String: Any]? in
+                if key == "books", let local = localRecords[id], let remote = remoteRecords[id] {
+                    return mergedBook(base: baseRecords[id], local: local, remote: remote)
+                }
                 if key == "medicationRefillTasks" {
                     return mergedMedicationRefillTask(
                         base: baseRecords[id],
@@ -3971,6 +3977,13 @@ enum DataExportImportService {
             }
             .sorted { stringValue($0["id"]) < stringValue($1["id"]) }
             merged[key] = values
+        }
+
+        // A device can scan a book offline while another removes the shared profile.
+        // Do not reintroduce that profile’s data or invalidate the entire sync envelope.
+        if let profiles = merged["profiles"] as? [[String: Any]], let books = merged["books"] as? [[String: Any]] {
+            let ids = Set(profiles.compactMap { $0["id"] as? String })
+            merged["books"] = books.filter { ids.contains(stringValue($0["profileID"])) }
         }
 
         normalizeMedicationRegimenActivity(in: &merged)
@@ -5068,6 +5081,41 @@ enum DataExportImportService {
                 return !sourceKey.hasPrefix(refillPrefix) || openSourceKeys.contains(sourceKey)
             }
         }
+    }
+
+    /// Keep independent changes such as receiving a wish and adding a location.
+    /// The newer edit wins a field conflict. ISO dates have second precision, so
+    /// simultaneous saves need a stable tie-break independent of device order.
+    private static func mergedBook(
+        base: [String: Any]?,
+        local: [String: Any],
+        remote: [String: Any]
+    ) -> [String: Any] {
+        if recordsEqual(local, remote) { return local }
+        if let base {
+            if recordsEqual(local, base) { return remote }
+            if recordsEqual(remote, base) { return local }
+        }
+        let localDate = recordDate(local)
+        let remoteDate = recordDate(remote)
+        let preferLocal: Bool
+        if localDate == remoteDate {
+            let a = (try? JSONSerialization.data(withJSONObject: local, options: .sortedKeys)) ?? Data()
+            let b = (try? JSONSerialization.data(withJSONObject: remote, options: .sortedKeys)) ?? Data()
+            preferLocal = a.lexicographicallyPrecedes(b)
+        } else {
+            preferLocal = localDate > remoteDate
+        }
+        var result = preferLocal ? local : remote
+        guard let base, stringValue(local["profileID"]) == stringValue(remote["profileID"]),
+              stringValue(base["profileID"]) == stringValue(local["profileID"]) else { return result }
+        let other = preferLocal ? remote : local
+        for key in ["title", "author", "isbn", "series", "format", "language", "location", "notes",
+                    "shelf", "quantity", "favorite", "cover"] {
+            let before = (base[key] as? NSObject) ?? NSNull()
+            if before.isEqual(result[key] ?? NSNull()) { result[key] = other[key] }
+        }
+        return result
     }
 
     private static func mergedMedicationRefillTask(

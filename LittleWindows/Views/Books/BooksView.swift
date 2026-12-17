@@ -37,7 +37,11 @@ struct BooksView: View {
     var body: some View {
         let all = library
         let sources = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let books = filtered(all)
+        let matches = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? all : all.filter { $0.matches(query) }
+        let books = filtered(matches)
+        let otherShelf: BookShelf = shelf == .owned ? .wishlist : .owned
+        let otherMatches = matches.filter { $0.shelf == otherShelf }.count
         let repeated = Set(Dictionary(grouping: all.filter { !$0.isbn.isEmpty }, by: \.isbn)
             .filter { $0.value.count > 1 }.keys)
         ScrollView {
@@ -65,6 +69,13 @@ struct BooksView: View {
                     Button("Clear filters · " + [location, format, language, favorites ? "Favorites" : ""]
                         .filter { !$0.isEmpty }.joined(separator: " · ")) { clearFilters() }
                         .font(.footnote)
+                }
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && otherMatches > 0 {
+                    Button {
+                        shelf = otherShelf
+                    } label: {
+                        Label("Show matches in \(otherShelf.label) (\(otherMatches))", systemImage: "arrow.left.arrow.right")
+                    }.font(.subheadline)
                 }
                 if books.isEmpty {
                     if !query.isEmpty || hasFilters {
@@ -108,7 +119,7 @@ struct BooksView: View {
             dismiss()
         }
         .onAppear { refreshPending() }
-        .onChange(of: shelf) { query = ""; clearFilters(); refreshPending() }
+        .onChange(of: shelf) { clearFilters(); refreshPending() }
         .sheet(item: $panel, onDismiss: { refreshPending(); organizing = [] }) { selection in
             NavigationStack {
                 switch selection {
@@ -203,7 +214,6 @@ struct BooksView: View {
                 && (location.isEmpty || location == book.location)
                 && (format.isEmpty || format == book.format)
                 && (language.isEmpty || language == book.language)
-                && (query.isEmpty || book.matches(query))
         }
         switch order {
         case .recent: return books
@@ -334,11 +344,14 @@ struct BookEditor: View {
     @State private var error: String?
     @State private var photo: PhotosPickerItem?
     @State private var loadingPhoto = false
-    private let original: BookRecord?
+    @State private var original: BookRecord?
+    @State private var confirmEdition = false
+    @State private var fetchingDetails = false
+    @State private var lookupMessage: String?
     private let saved: (() -> Void)?
 
     init(value: BookRecord, existing: Bool = false, saved: (() -> Void)? = nil) {
-        original = existing ? value : nil
+        _original = State(initialValue: existing ? value : nil)
         self.saved = saved
         _draft = State(initialValue: value)
         let id = value.profileID
@@ -354,7 +367,15 @@ struct BookEditor: View {
     }
 
     var body: some View {
+        let matches = duplicates
+        let code = BookISBN.normalized(draft.isbn)
+        let exactMatch = matches.contains { !$0.isbn.isEmpty && $0.isbn == code }
+        let blocked = loadingPhoto || fetchingDetails || (exactMatch && original?.isbn != code)
+            || draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         Form {
+            if let original, original.shelf == .wishlist, draft.shelf == .owned {
+                Text("Saving moves this wish to Owned and keeps its history.").font(.callout)
+            }
             Section {
                 Picker("Shelf", selection: $draft.shelf) {
                     ForEach(BookShelf.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -378,9 +399,19 @@ struct BookEditor: View {
                 TextField("Author", text: $draft.author)
                 TextField("ISBN", text: $draft.isbn).keyboardType(.asciiCapable).autocorrectionDisabled()
             }
-            if !duplicates.isEmpty {
+            if code != nil {
+                Section {
+                    Button("Look up missing details", systemImage: "magnifyingglass") { fetchingDetails = true }
+                        .disabled(fetchingDetails || loadingPhoto)
+                    if fetchingDetails { ProgressView("Looking up ISBN…") }
+                    if let lookupMessage { Text(lookupMessage).font(.footnote) }
+                } footer: {
+                    Text("Sends this ISBN to Open Library. Existing details and covers are kept.")
+                }
+            }
+            if !matches.isEmpty {
                 Section("Already on a shelf") {
-                    ForEach(duplicates) { match in
+                    ForEach(matches) { match in
                         NavigationLink {
                             BookDetails(bookID: match.id, profileID: match.profileID)
                         } label: {
@@ -389,6 +420,18 @@ struct BookEditor: View {
                                 Text([match.shelf.label, match.format, match.language, match.isbn]
                                     .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
                             }
+                        }
+                        if original == nil, match.linking(draft) != nil {
+                            Button(match.shelf == .wishlist && draft.shelf == .owned
+                                   ? "Use this wish and mark owned" : "Update this saved book") {
+                                guard let current = entries.first(where: { $0.id == match.id })?.record,
+                                      let linked = current.linking(draft) else {
+                                    error = BookError.changed.errorDescription
+                                    return
+                                }
+                                original = current
+                                draft = linked
+                            }.disabled(loadingPhoto || fetchingDetails)
                         }
                     }
                     Text("For another copy of the same edition, open the saved book and adjust its quantity.")
@@ -416,7 +459,37 @@ struct BookEditor: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", action: save).disabled(loadingPhoto || draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Save") {
+                    if original == nil && !matches.isEmpty { confirmEdition = true }
+                    else { save() }
+                }.disabled(blocked)
+            }
+        }
+        .confirmationDialog("A similar title is already saved. Add a separate entry?",
+                            isPresented: $confirmEdition, titleVisibility: .visible) {
+            Button("Add separate book", action: save)
+            Button("Review matches", role: .cancel) {}
+        }
+        .onChange(of: code) { lookupMessage = nil }
+        .task(id: fetchingDetails) {
+            guard fetchingDetails else { return }
+            defer { fetchingDetails = false }
+            lookupMessage = nil
+            guard let code else { return }
+            do {
+                let hits = try await BookCatalog.shared.editions([code])
+                guard !Task.isCancelled, BookISBN.normalized(draft.isbn) == code else { return }
+                guard let hit = hits.first else {
+                    lookupMessage = "No matching edition. You can enter the details manually."
+                    return
+                }
+                let edition = await hit.draft(profileID: draft.profileID, shelf: draft.shelf)
+                guard !Task.isCancelled, BookISBN.normalized(draft.isbn) == code else { return }
+                let before = draft
+                draft.fillDetails(from: edition)
+                lookupMessage = before == draft ? "No additional details found." : "Review the details before saving."
+            } catch {
+                if !Task.isCancelled { lookupMessage = "Lookup unavailable. Try again later or enter details manually." }
             }
         }
         .task(id: photo) {
