@@ -63,7 +63,9 @@ Apple processes information used by iCloud and CloudKit under [Apple's Privacy P
 
 ## Books
 
-Local bookshelf searches and ISBN checks work on your device. If you choose to scan, the camera reads book barcodes on the device. Little Windows does not save or upload camera frames. Pending stack ISBNs may be retained locally for scene restoration.
+Local bookshelf searches and ISBN checks work on your device. If you choose to scan, the camera reads book barcodes on the device. Little Windows does not save or upload camera frames. Unfinished stacks keep ISBNs, downloaded book details, and covers on this device for the selected profile and shelf. They stay out of Family Sync and JSON backups. You can remove individual scans or clear the stack.
+
+CSV previews run on the device without online lookups. Exporting a CSV includes both shelves with titles, authors, ISBNs, series, formats, languages, shelf names, quantities, and favorite status. It omits the profile name, locations, notes, and covers.
 
 If you choose an online lookup, Open Library receives the ISBNs or search text you provide. Cover requests use a catalog image identifier. These services also receive normal connection information, including your IP address. The app does not attach your profile, care history, notes, or photos to these requests. Avoid including personal details in online searches.
 

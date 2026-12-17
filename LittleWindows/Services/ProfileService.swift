@@ -292,6 +292,7 @@ final class ProfileService: ObservableObject {
             }
         }
         guard PersistenceService.save(context: context) else { return }
+        BookScanStore.discard(profileID: profileID)
         ActiveSleepPlanService.clear(profileID: profileID)
         Task {
             await NotificationManager.shared.cancelCareAlerts(profileID: profileID)

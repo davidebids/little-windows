@@ -11,6 +11,9 @@ Backup version 31 adds an optional books collection. Family Sync uses existing p
 1. On a simulator, add a title-only book, mark a wish owned, edit a copy count, and check that the same ISBN on a different profile stays independent. Verify the Books row is absent on dog profiles.
 2. On an approved test device with disposable data, check camera denial, a second scan of the same ISBN, several queued codes, an interrupted lookup, a missing cover, and two editions with the same title. Confirm no reading event is created.
 3. On two signed test devices, verify additions, edits, deletion and offline concurrent scans for a shared child. Check that a private adult’s books stay private after a refresh and verify the wishlist preview excludes notes and locations. Test backup replacement only in a disposable simulator store.
+4. Close the app halfway through a stack. Reopen it on the same device and confirm only that profile and shelf offer to resume. Check that resolved covers remain available offline. Clearing the stack, deleting the profile, or replacing the store from a backup should remove the affected drafts.
+5. Filter by language, format, and location. Use Organize to update selected books and verify that other shelves and profiles are unchanged. Edit a selected item from another session and confirm a stale batch cannot overwrite it.
+6. Preview a CSV with quoted titles, repeated ISBNs, and missing titles. Cancel and verify nothing was added. Repeat and save only the eligible rows. Test a matching title arriving during review. Export both shelves and check that the file omits profile names, notes, locations, and covers.
 
 ## Included surfaces
 

@@ -10,6 +10,11 @@ struct BooksView: View {
     @State private var query = ""
     @State private var shelf = BookShelf.owned
     @State private var favorites = false
+    @State private var location = ""
+    @State private var format = ""
+    @State private var language = ""
+    @State private var pendingCount = 0
+    @State private var organizing: [BookRecord] = []
     @State private var order = Order.recent
     @State private var panel: Panel?
     @AppStorage("books.listLayout") private var listLayout = false
@@ -17,7 +22,7 @@ struct BooksView: View {
 
     private enum Order: String, CaseIterable { case recent = "Recently added", title = "Title", author = "Author" }
     private enum Panel: String, Identifiable {
-        case check, batch, search, manual, share
+        case check, batch, search, manual, share, organize, duplicates, transfer
         var id: String { rawValue }
     }
 
@@ -48,27 +53,23 @@ struct BooksView: View {
                     VStack { actions }
                 }
                 if !repeated.isEmpty {
-                    Label("Repeated ISBNs are flagged below. Review both entries before removing one.", systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Button {
+                        panel = .duplicates
+                    } label: {
+                        Label("Review repeated ISBNs (\(repeated.count))", systemImage: "exclamationmark.triangle")
+                            .font(.subheadline)
+                    }
                 }
-                HStack {
-                    Text(books.count == 1 ? "1 book" : "\(books.count) books").font(.headline)
-                    Spacer()
-                    Button { favorites.toggle() } label: {
-                        Label("Favorites", systemImage: favorites ? "heart.fill" : "heart")
-                            .font(.subheadline).foregroundStyle(favorites ? Color.pink : Color.secondary)
-                    }.accessibilityValue(favorites ? "On" : "Off")
-                    Menu {
-                        Picker("Sort", selection: $order) {
-                            ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        Toggle("List view", isOn: $listLayout)
-                    } label: { Label("Display options", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly) }
+                controls(all: all, displayed: books)
+                if hasFilters {
+                    Button("Clear filters · " + [location, format, language, favorites ? "Favorites" : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")) { clearFilters() }
+                        .font(.footnote)
                 }
                 if books.isEmpty {
-                    if !query.isEmpty || favorites {
-                        ContentUnavailableView("No matching books", systemImage: "magnifyingglass", description: Text("Try another search or turn off Favorites."))
-                        Button("Clear filters") { query = ""; favorites = false }.frame(maxWidth: .infinity)
+                    if !query.isEmpty || hasFilters {
+                        ContentUnavailableView("No matching books", systemImage: "magnifyingglass", description: Text("Try another search or change your filters."))
+                        Button("Show all books") { query = ""; clearFilters() }.frame(maxWidth: .infinity)
                     } else {
                         ContentUnavailableView {
                             Label(shelf == .owned ? "Build your library" : "Start a wishlist", systemImage: "books.vertical")
@@ -106,8 +107,9 @@ struct BooksView: View {
             panel = nil
             dismiss()
         }
-        .onChange(of: shelf) { query = ""; favorites = false }
-        .sheet(item: $panel) { selection in
+        .onAppear { refreshPending() }
+        .onChange(of: shelf) { query = ""; clearFilters(); refreshPending() }
+        .sheet(item: $panel, onDismiss: { refreshPending(); organizing = [] }) { selection in
             NavigationStack {
                 switch selection {
                 case .check, .batch:
@@ -115,6 +117,9 @@ struct BooksView: View {
                 case .search: BookSearch(profileID: profile.id, shelf: shelf)
                 case .manual: BookEditor(value: BookRecord(profileID: profile.id, shelf: shelf))
                 case .share: WishlistShare(profileID: profile.id)
+                case .duplicates: BookDuplicateReview(profileID: profile.id)
+                case .organize: BookOrganizer(profileID: profile.id, books: organizing, shelf: shelf)
+                case .transfer: BookTransfer(profile: profile, shelf: shelf)
                 }
             }
         }
@@ -125,7 +130,7 @@ struct BooksView: View {
             Label("Check a book", systemImage: "barcode.viewfinder").frame(maxWidth: .infinity)
         }.buttonStyle(.bordered)
         Button { panel = .batch } label: {
-            Label("Scan stack", systemImage: "plus.viewfinder").frame(maxWidth: .infinity)
+            Label(pendingCount == 0 ? "Scan stack" : "Resume (\(pendingCount))", systemImage: "plus.viewfinder").frame(maxWidth: .infinity)
         }.buttonStyle(.borderedProminent)
     }
 
@@ -135,11 +140,71 @@ struct BooksView: View {
             Button("Scan stack", systemImage: "square.stack") { panel = .batch }
             Button("Search online", systemImage: "magnifyingglass") { panel = .search }
             Button("Enter manually", systemImage: "square.and.pencil") { panel = .manual }
+            Divider()
+            Button("Import and export CSV", systemImage: "doc.text") { panel = .transfer }
         } label: { Label("Add book", systemImage: "plus") }
     }
 
+    private var hasFilters: Bool { favorites || !location.isEmpty || !format.isEmpty || !language.isEmpty }
+
+    private func clearFilters() {
+        favorites = false
+        location = ""
+        format = ""
+        language = ""
+    }
+
+    private func refreshPending() {
+        pendingCount = (try? BookScanStore(profileID: profile.id, shelf: shelf).codes().count) ?? 0
+    }
+
+    private func controls(all: [BookRecord], displayed: [BookRecord]) -> some View {
+        let items = all.filter { $0.shelf == shelf }
+        return HStack {
+            Text(displayed.count == 1 ? "1 book" : "\(displayed.count) books").font(.headline)
+            Spacer()
+            Button { favorites.toggle() } label: {
+                Label("Favorites", systemImage: favorites ? "heart.fill" : "heart")
+                    .labelStyle(.iconOnly).foregroundStyle(favorites ? Color.pink : Color.secondary)
+            }.accessibilityValue(favorites ? "On" : "Off")
+            Menu {
+                Picker("Sort", selection: $order) {
+                    ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Toggle("List view", isOn: $listLayout)
+                if shelf == .owned { filterMenu("Location", items.map(\.location), $location) }
+                filterMenu("Format", items.map(\.format), $format)
+                filterMenu("Language", items.map(\.language), $language)
+            } label: {
+                Label("Sort and filter", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly)
+            }
+            Button("Organize") {
+                organizing = displayed
+                panel = .organize
+            }.disabled(displayed.isEmpty)
+        }.controlSize(.regular)
+    }
+
+    @ViewBuilder private func filterMenu(_ title: String, _ fields: [String], _ binding: Binding<String>) -> some View {
+        let options = Set(fields.filter { !$0.isEmpty }).sorted()
+        if !options.isEmpty {
+            Menu(title) {
+                Picker(title, selection: binding) {
+                    Text("All").tag("")
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }
+            }
+        }
+    }
+
     private func filtered(_ all: [BookRecord]) -> [BookRecord] {
-        let books = all.filter { $0.shelf == shelf && (!favorites || $0.favorite) && (query.isEmpty || $0.matches(query)) }
+        let books = all.filter { book in
+            book.shelf == shelf && (!favorites || book.favorite)
+                && (location.isEmpty || location == book.location)
+                && (format.isEmpty || format == book.format)
+                && (language.isEmpty || language == book.language)
+                && (query.isEmpty || book.matches(query))
+        }
         switch order {
         case .recent: return books
         case .title: return books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }

@@ -77,6 +77,24 @@ final class BookLibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testTitleArrivingAfterPreviewBlocksEntireImportButAllowsManualEdition() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let profile = CareProfile(name: "Test Child")
+        context.insert(profile)
+        let csv = Data("Title,ISBN\nNew book,\nA Story,9780306406157".utf8)
+        let preview = try BookCSV.preview(csv, profileID: profile.id, shelf: .owned, existing: [])
+        XCTAssertEqual(preview.books.count, 2)
+        let wish = BookRecord(profileID: profile.id, title: "A story!", shelf: .wishlist)
+        try BookService.add([wish], profileID: profile.id, context: context)
+        XCTAssertThrowsError(try BookService.add(preview.books, profileID: profile.id, context: context,
+                                                 requireDistinctTitles: true))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BookEntry>()), 1)
+        try BookService.add([try XCTUnwrap(preview.books.last)], profileID: profile.id, context: context)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BookEntry>()), 2)
+    }
+
+    @MainActor
     func testMoveEditAndStaleDelete() throws {
         let container = try makeContainer()
         let context = container.mainContext
@@ -132,5 +150,100 @@ final class BookLibraryTests: XCTestCase {
         json.removeValue(forKey: "books")
         json["version"] = 30
         try DataExportImportService.validateBackupData(JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testPendingStackSurvivesRelaunchAndIsIsolatedByProfileAndShelf() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let book = BookRecord(profileID: id, title: "Example", isbn: "9780306406157", cover: Data([1, 2, 3]))
+        let pending = BookScanStore(profileID: id, shelf: .owned, root: root)
+        let other = BookScanStore(profileID: UUID(), shelf: .owned, root: root)
+        let wishes = BookScanStore(profileID: id, shelf: .wishlist, root: root)
+        try pending.setCodes([book.isbn, "9780804429573"])
+        try pending.resolve(book)
+        let restored = BookScanStore(profileID: id, shelf: .owned, root: root)
+        XCTAssertEqual(try restored.codes(), [book.isbn, "9780804429573"])
+        XCTAssertEqual(restored.result(for: book.isbn)?.cover, book.cover)
+        XCTAssertEqual(try wishes.codes(), [])
+        try other.setCodes([book.isbn])
+        XCTAssertThrowsError(try other.resolve(book))
+        XCTAssertThrowsError(try pending.setCodes([book.isbn, book.isbn]))
+        try pending.setCodes(["9780804429573"])
+        XCTAssertNil(restored.result(for: book.isbn))
+        XCTAssertThrowsError(try pending.resolve(book))
+        BookScanStore.discard(profileID: id, root: root)
+        XCTAssertTrue(try pending.codes().isEmpty)
+        XCTAssertEqual(try other.codes(), [book.isbn])
+    }
+
+    func testCSVPreviewAcceptsExistingCatalogColumnsAndSkipsConflicts() throws {
+        let id = UUID()
+        let existing = BookRecord(profileID: id, title: "A Book", isbn: "9780306406157")
+        let lines: [String] = [
+            "\u{feff}title,creators,ean_isbn13,upc_isbn10,copies,group",
+            "\"Blue, \"\"Sky\"\"\",\"A\nB\",,080442957X,2,Colors",
+            "Other,Author,9780306406157,,1,",
+            "a book!,Author,9798217144952,,1,",
+            "Invalid,Author,123,,1,",
+            "Repeat,Author,9780804429573,,1,",
+            "Handmade,,,,1,"
+        ]
+        let data = Data(lines.joined(separator: "\r\n").utf8)
+        let plan = try BookCSV.preview(data, profileID: id, shelf: .owned, existing: [existing])
+        XCTAssertEqual(plan.skipped.count, 4)
+        XCTAssertEqual(plan.books.map(\.title), ["Blue, \"Sky\"", "Handmade"])
+        XCTAssertEqual(plan.books.first?.author, "A\nB")
+        XCTAssertEqual(plan.books.first?.quantity, 2)
+        XCTAssertEqual(plan.books.first?.series, "Colors")
+        XCTAssertEqual(plan.books.first?.isbn, "9780804429573")
+        XCTAssertTrue(plan.books.allSatisfy { $0.profileID == id })
+        for text in ["Author\nName", "Title\n\"Unclosed", "Title\n\"Book\"x"] {
+            XCTAssertThrowsError(try BookCSV.preview(Data(text.utf8), profileID: id, shelf: .owned, existing: []))
+        }
+    }
+
+    func testCSVExcludesPrivateDetailsAndEscapesFormulas() throws {
+        let id = UUID()
+        let book = BookRecord(profileID: id, title: "=1+1", author: "'Author", location: "Hidden room",
+                              notes: "Private note", shelf: .wishlist, favorite: true)
+        let data = BookCSV.export([book])
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(text.contains("'=1+1"))
+        XCTAssertFalse(text.contains("Hidden room"))
+        XCTAssertFalse(text.contains("Private note"))
+        XCTAssertFalse(text.contains(id.uuidString))
+        let plan = try BookCSV.preview(data, profileID: id, shelf: .owned, existing: [])
+        XCTAssertEqual(plan.books.first?.title, book.title)
+        XCTAssertEqual(plan.books.first?.author, book.author)
+        XCTAssertEqual(plan.books.first?.shelf, .wishlist)
+        XCTAssertEqual(plan.books.first?.favorite, true)
+    }
+
+    @MainActor
+    func testBulkUpdatesAreAtomicAndPreserveCoverAndNotes() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let child = CareProfile(name: "Test Child")
+        let adult = CareProfile(profileType: .adult, name: "Test Adult")
+        context.insert(child)
+        context.insert(adult)
+        let first = BookEntry(BookRecord(profileID: child.id, title: "First", notes: "Gift", cover: Data([5])))
+        let second = BookEntry(BookRecord(profileID: child.id, title: "Second"))
+        let other = BookEntry(BookRecord(profileID: adult.id, title: "Other"))
+        [first, second, other].forEach { context.insert($0) }
+        try context.save()
+        let before = try [first, second].map { try XCTUnwrap($0.summary) }
+        let mixed = try [first, other].map { try XCTUnwrap($0.summary) }
+        XCTAssertThrowsError(try BookService.organize(mixed, profileID: child.id, change: .favorite(true), context: context))
+        XCTAssertFalse(first.favorite)
+        try BookService.organize(before, profileID: child.id, change: .location("Shelf"), context: context)
+        XCTAssertEqual(first.location, "Shelf")
+        XCTAssertEqual(second.location, "Shelf")
+        XCTAssertEqual(other.location, "")
+        XCTAssertEqual(first.cover, Data([5]))
+        XCTAssertEqual(first.notes, "Gift")
+        XCTAssertThrowsError(try BookService.organize(before, profileID: child.id, change: .favorite(true), context: context))
+        XCTAssertFalse(first.favorite)
     }
 }

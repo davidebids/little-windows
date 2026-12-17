@@ -2324,6 +2324,10 @@ enum DataExportImportService {
             } else {
                 preservedProfileIDs = []
             }
+            let existingIDs = Set(try context.fetch(FetchDescriptor<CareProfile>()).map(\.id))
+            let replacedIDs = preservePrivateProfiles
+                ? existingIDs.subtracting(preservedProfileIDs).subtracting(envelope.profiles.map(\.id))
+                : existingIDs
             excludeProfileData(preservedProfileIDs, from: &envelope)
             try deleteAll(
                 context: context,
@@ -3493,6 +3497,7 @@ enum DataExportImportService {
                 saveChanges: false
             )
             try context.save()
+            for id in replacedIDs { BookScanStore.discard(profileID: id) }
             if let caregiverIdentity = envelope.caregiverIdentity {
                 CaregiverIdentityService.restoreIdentityIfMissing(
                     currentName: caregiverIdentity.currentName,
@@ -3620,10 +3625,14 @@ enum DataExportImportService {
         try deleteAllProfileScoped(MilestoneEntry.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(AgeGuideReadState.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(PuppyStageGuideReadState.self, context: context, preservingProfileIDs: preservingProfileIDs)
+        let removedIDs = saveChanges
+            ? Set(try context.fetch(FetchDescriptor<CareProfile>()).map(\.id)).subtracting(preservingProfileIDs)
+            : []
         try deleteAll(CareProfile.self, context: context) { !preservingProfileIDs.contains($0.id) }
         guard saveChanges else { return }
         do {
             try context.save()
+            for id in removedIDs { BookScanStore.discard(profileID: id) }
             if recordLocalSave {
                 PersistenceService.recordLocalSave()
             }

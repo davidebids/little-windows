@@ -11,7 +11,9 @@ struct BookScanView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var phase
-    @SceneStorage private var pending: String
+    private let store: BookScanStore
+    @State private var cacheWarning = false
+    @State private var restoring = false
     @State private var codes: [String] = []
     @State private var results: [String: BookRecord] = [:]
     @State private var confirmClear = false
@@ -32,7 +34,7 @@ struct BookScanView: View {
         self.shelf = shelf
         self.batch = batch
         _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == profileID })
-        _pending = SceneStorage(wrappedValue: "", "bookScans.\(profileID).\(shelf.rawValue)")
+        store = BookScanStore(profileID: profileID, shelf: shelf)
     }
 
     private var stack: BookScanReview {
@@ -45,7 +47,15 @@ struct BookScanView: View {
         let ready = reviewData.ready
         let unknown = codes.filter { known[$0] == nil && results[$0] == nil }
         List {
-            if !review && (batch || codes.isEmpty) {
+            if cacheWarning {
+                Section {
+                    Text("This stack couldn’t be saved on this device. Finish reviewing before closing.")
+                    if restored { Button("Retry saving stack", action: persist) }
+                    Button("Discard pending scans", role: .destructive) { confirmClear = true }
+                }
+            }
+            if restoring { ProgressView("Restoring stack…") }
+            if !restoring && (!batch || restored) && !review && (batch || codes.isEmpty) {
                 capture
             }
             if let notice { Text(notice).font(.callout).foregroundStyle(.secondary) }
@@ -71,6 +81,15 @@ struct BookScanView: View {
                 } footer: {
                     Text("Checking saved ISBNs stays on this device. Online lookup sends unknown ISBNs to Open Library. Check the suggested editions before saving.")
                 }
+                if batch && review {
+                    Section("Review") {
+                        LabeledContent("Ready to save", value: String(ready.count))
+                        LabeledContent("Already on a shelf", value: String(codes.filter { known[$0] != nil }.count))
+                        LabeledContent("Needs lookup or details", value: String(unknown.count))
+                        let uncertain = codes.filter { known[$0] == nil && results[$0] != nil }.count - ready.count
+                        if uncertain > 0 { LabeledContent("Check edition", value: String(uncertain)) }
+                    }
+                }
                 Section(batch ? "Scanned for \(shelf.label)" : "On this profile") {
                     ForEach(codes.reversed(), id: \.self) { code in
                         resultRow(code, reviewData: reviewData)
@@ -93,50 +112,21 @@ struct BookScanView: View {
                     .frame(maxWidth: .infinity).padding().background(.bar)
             }
         }
-        .onAppear {
-            visible = true
-            if batch && !restored {
-                codes = pending.split(separator: ",").compactMap { BookISBN.normalized(String($0)) }
-                restored = true
-            }
-        }
+        .onAppear { visible = true }
         .onDisappear { visible = false }
-        .onChange(of: codes) {
-            if batch { pending = codes.joined(separator: ",") }
-        }
+        .task { await restore() }
         .confirmationDialog("Clear all pending scans?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear stack", role: .destructive) {
                 codes.removeAll()
                 results.removeAll()
+                restored = true
+                persist()
                 failed.removeAll()
                 notice = nil
                 review = false
             }
         }
-        .task(id: lookingUp) {
-            guard lookingUp else { return }
-            defer { lookingUp = false }
-            notice = nil
-            for offset in stride(from: 0, to: unknown.count, by: 20) {
-                guard !Task.isCancelled else { return }
-                let group = unknown.dropFirst(offset).prefix(20).filter { codes.contains($0) }
-                guard !group.isEmpty else { continue }
-                do {
-                    let hits = try await BookCatalog.shared.editions(group)
-                    failed.formUnion(Set(group).subtracting(hits.map(\.isbn)))
-                    for hit in hits {
-                        guard !Task.isCancelled else { return }
-                        let book = await hit.draft(profileID: profileID, shelf: shelf)
-                        if codes.contains(hit.isbn) && !Task.isCancelled { results[hit.isbn] = book }
-                    }
-                } catch {
-                    if !Task.isCancelled {
-                        notice = "Lookup interrupted. Retry the remaining ISBNs or enter their details by hand."
-                    }
-                    return
-                }
-            }
-        }
+        .task(id: lookingUp) { await lookup(unknown) }
         .sheet(item: $draft) { book in
             NavigationStack { BookEditor(value: book) {
                 remove(book.isbn)
@@ -144,6 +134,59 @@ struct BookScanView: View {
             } }
         }
         .bookError($error)
+    }
+
+    private func restore() async {
+        guard batch && !restored else { return }
+        restoring = true
+        defer { restoring = false }
+        do {
+            let pending = try store.codes()
+            var loaded: [String: BookRecord] = [:]
+            for code in pending {
+                guard !Task.isCancelled else { return }
+                loaded[code] = store.result(for: code)
+                await Task.yield()
+            }
+            codes = pending
+            results = loaded
+            restored = true
+            if !codes.isEmpty { notice = "Resumed \(codes.count) pending scans." }
+        } catch {
+            cacheWarning = true
+            self.error = "The saved stack could not be read. Close to try again later or discard pending scans."
+        }
+    }
+
+    private func lookup(_ unknown: [String]) async {
+        guard lookingUp else { return }
+        defer { lookingUp = false }
+        notice = nil
+        for offset in stride(from: 0, to: unknown.count, by: 20) {
+            guard !Task.isCancelled else { return }
+            let group = unknown.dropFirst(offset).prefix(20).filter { codes.contains($0) }
+            guard !group.isEmpty else { continue }
+            do {
+                let hits = try await BookCatalog.shared.editions(group)
+                failed.formUnion(Set(group).subtracting(hits.map(\.isbn)))
+                for hit in hits {
+                    guard !Task.isCancelled else { return }
+                    let book = await hit.draft(profileID: profileID, shelf: shelf)
+                    if codes.contains(hit.isbn) && !Task.isCancelled {
+                        results[hit.isbn] = book
+                        if batch {
+                            do { try store.resolve(book) }
+                            catch { cacheWarning = true }
+                        }
+                    }
+                }
+            } catch {
+                if !Task.isCancelled {
+                    notice = "Lookup interrupted. Retry the remaining ISBNs or enter their details by hand."
+                }
+                return
+            }
+        }
     }
 
     @ViewBuilder private var capture: some View {
@@ -229,28 +272,40 @@ struct BookScanView: View {
             return
         }
         codes.append(code)
+        persist()
         failed.remove(code)
         notice = batch ? "Last scan · \(code)" : nil
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    private func persist() {
+        guard batch else { return }
+        do {
+            try store.setCodes(codes)
+            if cacheWarning {
+                for book in results.values { try store.resolve(book) }
+            }
+            cacheWarning = false
+        } catch { cacheWarning = true }
     }
 
     private func remove(_ code: String) {
         codes.removeAll { $0 == code }
         results[code] = nil
         notice = nil
-        if batch { pending = codes.joined(separator: ",") }
+        persist()
     }
 
     private func save() {
         let books = stack.ready
         do {
-            try BookService.add(books, profileID: profileID, context: context)
+            try BookService.add(books, profileID: profileID, context: context, requireDistinctTitles: true)
             let saved = Set(books.map(\.isbn))
             codes.removeAll { saved.contains($0) }
             results = results.filter { !saved.contains($0.key) }
-            pending = codes.joined(separator: ",")
+            persist()
             notice = "Saved \(books.count) to \(shelf.label)."
-            if codes.isEmpty { dismiss() }
+            if codes.isEmpty && !cacheWarning { dismiss() }
         } catch { self.error = error.localizedDescription }
     }
 }

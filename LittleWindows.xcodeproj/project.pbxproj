@@ -214,6 +214,9 @@
 		D30000000000000000000001 /* Models/HouseholdAttentionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000001 /* Models/HouseholdAttentionModels.swift */; };
 		D30000000000000000000002 /* Services/HouseholdAttentionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000002 /* Services/HouseholdAttentionService.swift */; };
 		BA8900000000000000000001 /* Models/BookEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000001 /* Models/BookEntry.swift */; };
+		BA8900000000000000000007 /* Services/BookScanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000007 /* Services/BookScanStore.swift */; };
+		BA8900000000000000000008 /* Views/Books/BookManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000008 /* Views/Books/BookManagement.swift */; };
+		BA8900000000000000000009 /* Services/BookCSV.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000009 /* Services/BookCSV.swift */; };
 		BA8900000000000000000002 /* Services/BookService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000002 /* Services/BookService.swift */; };
 		BA8900000000000000000003 /* Services/BookCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000003 /* Services/BookCatalog.swift */; };
 		BA8900000000000000000004 /* Views/Books/BooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000004 /* Views/Books/BooksView.swift */; };
@@ -348,6 +351,9 @@
 		D40000000000000000000001 /* Models/HouseholdAttentionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/HouseholdAttentionModels.swift; sourceTree = "<group>"; };
 		D40000000000000000000002 /* Services/HouseholdAttentionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/HouseholdAttentionService.swift; sourceTree = "<group>"; };
 		FA8900000000000000000001 /* Models/BookEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/BookEntry.swift; sourceTree = "<group>"; };
+		FA8900000000000000000007 /* Services/BookScanStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BookScanStore.swift; sourceTree = "<group>"; };
+		FA8900000000000000000008 /* Views/Books/BookManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Books/BookManagement.swift; sourceTree = "<group>"; };
+		FA8900000000000000000009 /* Services/BookCSV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BookCSV.swift; sourceTree = "<group>"; };
 		FA8900000000000000000002 /* Services/BookService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BookService.swift; sourceTree = "<group>"; };
 		FA8900000000000000000003 /* Services/BookCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BookCatalog.swift; sourceTree = "<group>"; };
 		FA8900000000000000000004 /* Views/Books/BooksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Books/BooksView.swift; sourceTree = "<group>"; };
@@ -694,6 +700,9 @@
 				F20000000000000000000001 /* Models/TripPackingModels.swift */,
 				F20000000000000000000005 /* Models/TripItineraryModels.swift */,
 				FA8900000000000000000001 /* Models/BookEntry.swift */,
+				FA8900000000000000000007 /* Services/BookScanStore.swift */,
+				FA8900000000000000000008 /* Views/Books/BookManagement.swift */,
+				FA8900000000000000000009 /* Services/BookCSV.swift */,
 				FA8900000000000000000002 /* Services/BookService.swift */,
 				FA8900000000000000000003 /* Services/BookCatalog.swift */,
 				FA8900000000000000000004 /* Views/Books/BooksView.swift */,
@@ -1242,6 +1251,9 @@
 				B20000000000000000000001 /* Models/TripPackingModels.swift in Sources */,
 				B20000000000000000000005 /* Models/TripItineraryModels.swift in Sources */,
 				BA8900000000000000000001 /* Models/BookEntry.swift in Sources */,
+				BA8900000000000000000007 /* Services/BookScanStore.swift in Sources */,
+				BA8900000000000000000008 /* Views/Books/BookManagement.swift in Sources */,
+				BA8900000000000000000009 /* Services/BookCSV.swift in Sources */,
 				BA8900000000000000000002 /* Services/BookService.swift in Sources */,
 				BA8900000000000000000003 /* Services/BookCatalog.swift in Sources */,
 				BA8900000000000000000004 /* Views/Books/BooksView.swift in Sources */,
