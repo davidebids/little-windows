@@ -220,6 +220,7 @@
 		BA8900000000000000000002 /* Services/BookService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000002 /* Services/BookService.swift */; };
 		BA8900000000000000000003 /* Services/BookCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000003 /* Services/BookCatalog.swift */; };
 		BA8900000000000000000004 /* Views/Books/BooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000004 /* Views/Books/BooksView.swift */; };
+		BA890000000000000000000D /* Views/Books/BookshelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA890000000000000000000D /* Views/Books/BookshelfView.swift */; };
 		BA8900000000000000000005 /* Views/Books/BookScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8900000000000000000005 /* Views/Books/BookScanner.swift */; };
 		E10000000000000000000001 /* Models/MedicationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000001 /* Models/MedicationModels.swift */; };
 		E10000000000000000000002 /* Services/MedicationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000002 /* Services/MedicationService.swift */; };
@@ -357,6 +358,7 @@
 		FA8900000000000000000002 /* Services/BookService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BookService.swift; sourceTree = "<group>"; };
 		FA8900000000000000000003 /* Services/BookCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/BookCatalog.swift; sourceTree = "<group>"; };
 		FA8900000000000000000004 /* Views/Books/BooksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Books/BooksView.swift; sourceTree = "<group>"; };
+		FA890000000000000000000D /* Views/Books/BookshelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Books/BookshelfView.swift; sourceTree = "<group>"; };
 		FA8900000000000000000005 /* Views/Books/BookScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Books/BookScanner.swift; sourceTree = "<group>"; };
 		E20000000000000000000001 /* Models/MedicationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models/MedicationModels.swift; sourceTree = "<group>"; };
 		E20000000000000000000002 /* Services/MedicationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/MedicationService.swift; sourceTree = "<group>"; };
@@ -706,6 +708,7 @@
 				FA8900000000000000000002 /* Services/BookService.swift */,
 				FA8900000000000000000003 /* Services/BookCatalog.swift */,
 				FA8900000000000000000004 /* Views/Books/BooksView.swift */,
+				FA890000000000000000000D /* Views/Books/BookshelfView.swift */,
 				FA8900000000000000000005 /* Views/Books/BookScanner.swift */,
 				E20000000000000000000001 /* Models/MedicationModels.swift */,
 				F00000000000000000000008 /* Services/DailySummaryService.swift */,
@@ -1257,6 +1260,7 @@
 				BA8900000000000000000002 /* Services/BookService.swift in Sources */,
 				BA8900000000000000000003 /* Services/BookCatalog.swift in Sources */,
 				BA8900000000000000000004 /* Views/Books/BooksView.swift in Sources */,
+				BA890000000000000000000D /* Views/Books/BookshelfView.swift in Sources */,
 				BA8900000000000000000005 /* Views/Books/BookScanner.swift in Sources */,
 				E10000000000000000000001 /* Models/MedicationModels.swift in Sources */,
 				B00000000000000000000008 /* Services/DailySummaryService.swift in Sources */,

@@ -93,22 +93,19 @@ struct BooksView: View {
                             Text(shelf == .owned ? "Scan your books or add a title by hand." : "Save titles you’d like and move them to Owned when they arrive.")
                         } actions: { addMenu }
                     }
-                } else {
-                    let rows = listLayout || textSize.isAccessibilitySize
-                    LazyVGrid(columns: [GridItem(rows ? .flexible() : .adaptive(minimum: 104), spacing: 15, alignment: .top)], alignment: .leading, spacing: rows ? 10 : 18) {
+                } else if listLayout || textSize.isAccessibilitySize {
+                    LazyVStack(spacing: 10) {
                         ForEach(books) { book in
                             NavigationLink(value: CareNavigationRoute.book(profileID: profile.id, bookID: book.id)) {
-                                if rows {
-                                    HStack {
-                                        BookTile(book: sources[book.id]?.record ?? book, repeated: repeated.contains(book.isbn))
-                                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                                    }.padding(12).appSurface(cornerRadius: 16)
-                                } else {
-                                    BookTile(book: sources[book.id]?.record ?? book, row: false, repeated: repeated.contains(book.isbn))
-                                }
+                                HStack {
+                                    BookTile(book: sources[book.id]?.record ?? book, repeated: repeated.contains(book.isbn))
+                                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                                }.padding(12).appSurface(cornerRadius: 16)
                             }.buttonStyle(.plain)
                         }
                     }
+                } else {
+                    BookshelfView(books: books, sources: sources, repeated: repeated)
                 }
             }.padding()
         }
@@ -158,7 +155,7 @@ struct BooksView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             HStack(spacing: 12) {
                 BookSymbol(icon: "books.vertical.fill", size: 44)
                 VStack(alignment: .leading, spacing: 3) {
@@ -179,13 +176,18 @@ struct BooksView: View {
                 shortcut("Manual", "square.and.pencil", .orange, .manual)
             }
         }
-        .padding(16)
+        .padding(14)
+        .background(
+            LinearGradient(colors: [AppTheme.accent.opacity(0.11), .clear, Color.orange.opacity(0.07)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 22)
+        )
         .appSurface()
     }
 
     private func shortcut(_ title: String, _ icon: String, _ color: Color, _ target: Panel) -> some View {
         Button { panel = target } label: {
-            QuickActionButtonLabel(title: title, icon: icon, color: color)
+            QuickActionButtonLabel(title: title, icon: icon, color: color, minimumHeight: 64)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -341,62 +343,20 @@ extension View {
     }
 }
 
-struct BookCover: View {
-    let book: BookRecord
-    var body: some View {
-        Color.clear.aspectRatio(0.73, contentMode: .fit)
-            .overlay {
-                if let data = book.cover, let image = UIImage(data: data) {
-                    Image(uiImage: image).resizable().scaledToFit()
-                } else {
-                    let tones: [Color] = [.indigo, .teal, .orange, .purple, .pink, .blue]
-                    let tone = tones[Int(book.id.uuid.0) % tones.count]
-                    RoundedRectangle(cornerRadius: 6).fill(tone.gradient)
-                        .overlay {
-                            GeometryReader { geo in
-                                VStack(spacing: 7) {
-                                    Image(systemName: "book.fill").font(.system(size: geo.size.width * 0.24))
-                                    if geo.size.width > 70 {
-                                        Text(book.title)
-                                            .font(.system(size: geo.size.width * 0.13, weight: .bold, design: .serif))
-                                            .lineLimit(4).minimumScaleFactor(0.75).multilineTextAlignment(.center)
-                                    }
-                                }.foregroundStyle(.white).padding(8)
-                                    .frame(width: geo.size.width, height: geo.size.height)
-                            }
-                        }
-                        .overlay(alignment: .leading) { Color.black.opacity(0.1).frame(width: 5) }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
-            .accessibilityHidden(true)
-    }
-}
-
 struct BookTile: View {
     let book: BookRecord
-    var row = true
     var repeated = false
     var body: some View {
-        let layout = row ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
-        layout {
-            BookCover(book: book).frame(width: row ? 48 : nil)
-                .overlay(alignment: .topTrailing) {
-                    if book.favorite && !row {
-                        Image(systemName: "heart.fill").font(.caption.bold()).foregroundStyle(.pink)
-                            .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
-                            .padding(5).accessibilityLabel("Favorite")
-                    }
-                }
+        HStack(spacing: 12) {
+            BookCover(book: book).frame(width: 48)
             VStack(alignment: .leading, spacing: 3) {
-                Text(book.title).font(.subheadline.weight(.semibold)).lineLimit(row ? nil : 2)
+                Text(book.title).font(.subheadline.weight(.semibold))
                 if !book.author.isEmpty { Text(book.author).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                 HStack(spacing: 5) {
-                    if book.favorite && row { Image(systemName: "heart.fill").foregroundStyle(.pink).accessibilityLabel("Favorite") }
+                    if book.favorite { Image(systemName: "heart.fill").foregroundStyle(.pink).accessibilityLabel("Favorite") }
                     if book.quantity > 1 { Text("×\(book.quantity)") }
-                    if !book.format.isEmpty && (row || book.author.isEmpty) { Text(book.format).lineLimit(1) }
-                    if row && !book.location.isEmpty {
+                    if !book.format.isEmpty { Text(book.format).lineLimit(1) }
+                    if !book.location.isEmpty {
                         Image(systemName: "mappin")
                         Text(book.location).lineLimit(1)
                     }
@@ -447,10 +407,20 @@ struct BookDetails: View {
                                 if book.shelf == .wishlist { changed.shelf = .owned } else { changed.quantity += 1 }
                                 update(changed, original: book)
                             } label: {
-                                Label(book.shelf == .wishlist ? "Mark owned" : "Add another copy",
-                                      systemImage: book.shelf == .wishlist ? "checkmark.circle" : "plus")
-                                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 30)
-                            }.buttonStyle(.borderedProminent).disabled(book.quantity >= 999 && book.shelf == .owned)
+                                HStack(spacing: 8) {
+                                    Image(systemName: book.shelf == .wishlist ? "checkmark.circle.fill" : "plus.circle.fill")
+                                        .symbolRenderingMode(.monochrome)
+                                        .accessibilityHidden(true)
+                                    Text(book.shelf == .wishlist ? "Mark owned" : "Add another copy")
+                                        .multilineTextAlignment(.center)
+                                }
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 30)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(AppTheme.accent)
+                            .disabled(book.quantity >= 999 && book.shelf == .owned)
                             Button {
                                 var changed = book
                                 changed.favorite.toggle()

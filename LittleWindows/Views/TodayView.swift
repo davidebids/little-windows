@@ -4593,6 +4593,7 @@ struct QuickActionButtonLabel: View {
     var subtitle: String? = nil
     var icon: String
     var color: Color
+    var minimumHeight: CGFloat = 84
 
     var body: some View {
         VStack(spacing: 6) {
@@ -4622,7 +4623,7 @@ struct QuickActionButtonLabel: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 84, alignment: .top)
+        .frame(minHeight: minimumHeight, alignment: .top)
         .contentShape(Rectangle())
     }
 }
