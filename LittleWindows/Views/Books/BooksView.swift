@@ -498,6 +498,7 @@ struct BookEditor: View {
     @State private var original: BookRecord?
     @State private var confirmEdition = false
     @State private var fetchingDetails = false
+    @State private var scanningISBN = false
     @State private var lookupMessage: String?
     private let saved: (() -> Void)?
 
@@ -552,6 +553,11 @@ struct BookEditor: View {
                 field("Title", prompt: "Required", text: $draft.title)
                 field("Author", text: $draft.author)
                 field("ISBN", prompt: "ISBN-10 or ISBN-13", text: $draft.isbn).keyboardType(.asciiCapable).autocorrectionDisabled()
+                if draft.isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button { scanningISBN = true } label: {
+                        BookActionLabel(title: "Scan ISBN", icon: "barcode.viewfinder", tint: .teal)
+                    }
+                }
             } header: { AppSectionHeader(title: "Book information") }
             if code != nil {
                 Section {
@@ -567,6 +573,10 @@ struct BookEditor: View {
             }
             if !matches.isEmpty {
                 Section("Already on a shelf") {
+                    if exactMatch && original?.isbn != code {
+                        Text("This ISBN is already saved. Open the matching book or change the ISBN.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     ForEach(matches) { match in
                         NavigationLink {
                             BookDetails(bookID: match.id, profileID: match.profileID)
@@ -626,6 +636,11 @@ struct BookEditor: View {
                             isPresented: $confirmEdition, titleVisibility: .visible) {
             Button("Add separate book", action: save)
             Button("Review matches", role: .cancel) {}
+        }
+        .sheet(isPresented: $scanningISBN) {
+            NavigationStack {
+                BookScanView(profileID: draft.profileID, shelf: draft.shelf, batch: false) { draft.isbn = $0 }
+            }
         }
         .onChange(of: code) { lookupMessage = nil }
         .task(id: fetchingDetails) {
@@ -815,5 +830,52 @@ private struct WishlistShare: View {
         }
         .navigationTitle("Share wishlist")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+    }
+}
+
+/// Story Time stores the title at the time of reading, so later edits or
+/// removals from a shelf never rewrite the child's history.
+struct StoryTimeBookPicker: View {
+    @Binding var title: String
+    @State private var presented = false
+    @State private var query = ""
+    @Query private var owned: [BookEntry]
+
+    init(profileID: UUID, title: Binding<String>) {
+        _title = title
+        _owned = Query(BookService.storyTimeBooks(profileID: profileID))
+    }
+
+    var body: some View {
+        if !owned.isEmpty {
+            Button {
+                query = ""
+                presented = true
+            } label: {
+                BookActionLabel(title: "Choose from library", icon: "books.vertical.fill")
+            }
+            .sheet(isPresented: $presented) {
+                NavigationStack {
+                    let matches = owned.filter { $0.summary?.matches(query) == true }
+                    List(matches) { entry in
+                        if let book = entry.record {
+                            Button {
+                                title = book.title
+                                presented = false
+                            } label: {
+                                BookTile(book: book)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .bookListStyle()
+                    .overlay { if matches.isEmpty { ContentUnavailableView.search(text: query) } }
+                    .searchable(text: $query, prompt: "Title, author, or ISBN")
+                    .navigationTitle("Choose a book")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { presented = false } }
+                    }
+                }
+            }
+        }
     }
 }

@@ -310,10 +310,10 @@ struct BookTransfer: View {
                             }.disabled(!plan.books.isEmpty)
                         }
                     } header: {
-                        Text("Similar titles (\(plan.similar.count))")
+                        Text("Matches to review (\(plan.similar.count))")
                     } footer: {
                         Text(plan.books.isEmpty
-                             ? "Open a title to compare it with saved entries before adding a different edition."
+                             ? "Open each match to update a wish or compare editions. Existing books stay unchanged until you save."
                              : "Add the ready books first. Then you can compare these titles one by one.")
                     }
                 }

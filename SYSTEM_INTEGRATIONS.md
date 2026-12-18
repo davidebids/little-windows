@@ -16,6 +16,9 @@ Backup version 31 adds an optional books collection. Family Sync uses existing p
 6. Preview a CSV with quoted titles, repeated ISBNs, and missing titles. Cancel and verify nothing was added. Repeat and save only the eligible rows. Test a matching title arriving during review. Review a distinct edition from the preview without retyping its details. Export both shelves and check that the file omits profile names, notes, locations, and covers.
 7. Search Owned for a wish and follow the matching shelf link. Check an exact ISBN and mark the wish owned. For a title-only wish, look up the scanned edition and link it in the editor. Verify that the saved ID, custom cover, and notes survive. Confirm that saving a separate edition requires a deliberate choice.
 8. From a disposable shared profile, add the same ISBN offline on two devices. After refresh, review the repeated ISBN, select a primary entry, and check the proposed quantity and combined notes. Change one entry on the other device, sync, and check that the old review cannot overwrite the change. Retry with a fresh review and verify one entry remains on both devices.
+9. On a child profile, open a Story Time activity with a saved title. Select an owned book, save and reopen the activity. Verify that changing or deleting the book leaves the logged title intact and that other profiles and wishes stay out of the picker.
+10. In an Owned stack, mix a new book, a wish and a previously owned book. Check that the matching wish is excluded by default. Opt in, save, and confirm the wish keeps its ID and notes. Repeat after a second device changes the wish and review the updated selection.
+11. On a book without an ISBN, choose **Scan ISBN**, enter a labeled ISBN-10 or scan the barcode, then cancel the editor. Verify the saved entry is unchanged. Repeat and save, then check that the same ISBN cannot be assigned to another book on this profile.
 
 ## Included surfaces
 

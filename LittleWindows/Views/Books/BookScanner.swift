@@ -7,6 +7,7 @@ struct BookScanView: View {
     let profileID: UUID
     let shelf: BookShelf
     let batch: Bool
+    private let selectISBN: ((String) -> Void)?
     @Query private var entries: [BookEntry]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -17,6 +18,7 @@ struct BookScanView: View {
     @State private var codes: [String] = []
     @State private var results: [String: BookRecord] = [:]
     @State private var confirmClear = false
+    @State private var receiving: [BookRecord] = []
     @State private var failed = Set<String>()
     @State private var typed = ""
     @State private var draft: BookRecord?
@@ -29,10 +31,11 @@ struct BookScanView: View {
     @State private var visible = true
     @State private var notice: String?
 
-    init(profileID: UUID, shelf: BookShelf, batch: Bool) {
+    init(profileID: UUID, shelf: BookShelf, batch: Bool, selectISBN: ((String) -> Void)? = nil) {
         self.profileID = profileID
         self.shelf = shelf
-        self.batch = batch
+        self.batch = batch && selectISBN == nil
+        self.selectISBN = selectISBN
         _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == profileID })
         store = BookScanStore(profileID: profileID, shelf: shelf)
     }
@@ -45,6 +48,9 @@ struct BookScanView: View {
         let reviewData = stack
         let known = reviewData.byISBN
         let ready = reviewData.ready
+        let wishes = batch && shelf == .owned ? reviewData.matchedWishes(for: codes) : []
+        let included = receiving == wishes ? receiving : []
+        let total = ready.count + included.count
         let unknown = codes.filter { known[$0] == nil && results[$0] == nil }
         List {
             if cacheWarning {
@@ -68,8 +74,8 @@ struct BookScanView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         AppSectionHeader(title: "Review stack", subtitle: shelf.label)
                         HStack(alignment: .top, spacing: 8) {
-                            count(ready.count, "Ready", "checkmark.circle.fill", .green)
-                            count(existing, "On shelf", "books.vertical.fill", .indigo)
+                            count(total, "Ready", "checkmark.circle.fill", .green)
+                            count(existing - included.count, "On shelf", "books.vertical.fill", .indigo)
                             count(remaining, "To check", "exclamationmark.circle.fill", .orange)
                         }
                         if let notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
@@ -97,6 +103,17 @@ struct BookScanView: View {
                         let owned = codes.filter { code in
                             guard let matches = known[code], matches.count == 1 else { return false }
                             return matches.first?.shelf == .owned
+                        }
+                        if review && !wishes.isEmpty {
+                            Toggle(isOn: Binding(
+                                get: { !included.isEmpty },
+                                set: { receiving = $0 ? wishes : [] }
+                            )) {
+                                BookActionLabel(title: "Move matching wishes to Owned",
+                                                subtitle: wishes.count == 1 ? "1 exact ISBN match" : "\(wishes.count) exact ISBN matches",
+                                                icon: "bookmark.fill")
+                            }
+                            .disabled(lookingUp)
                         }
                         if review && !owned.isEmpty {
                             Button { remove(Set(owned)) } label: {
@@ -128,7 +145,7 @@ struct BookScanView: View {
             }
         }
         .bookListStyle()
-        .navigationTitle(batch ? "Scan stack" : "Check a book")
+        .navigationTitle(batch ? "Scan stack" : (selectISBN == nil ? "Check a book" : "Add ISBN"))
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             if batch && !codes.isEmpty {
@@ -139,14 +156,18 @@ struct BookScanView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if batch && review && !ready.isEmpty {
-                Button(action: save) {
-                    Text("Save \(ready.count) to \(shelf.label)").frame(maxWidth: .infinity)
+            if batch && review && total > 0 {
+                Button {
+                    save(ready, receiving: included)
+                } label: {
+                    Text("Save \(total) to \(shelf.label)").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).tint(AppTheme.accent).controlSize(.large).disabled(lookingUp)
                 .padding().background(.bar)
             }
         }
+        .onChange(of: wishes) { receiving = [] }
+        .onChange(of: review) { if !review { receiving = [] } }
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .task { await restore() }
@@ -259,10 +280,14 @@ struct BookScanView: View {
             HStack {
                 TextField("Enter ISBN-10 or ISBN-13", text: $typed)
                     .keyboardType(.asciiCapable).autocorrectionDisabled().onSubmit { captureCode(typed) }
-                Button(batch ? "Queue" : "Check") { captureCode(typed) }.buttonStyle(.bordered).disabled(typed.isEmpty)
+                Button(batch ? "Queue" : (selectISBN == nil ? "Check" : "Use")) { captureCode(typed) }.buttonStyle(.bordered).disabled(typed.isEmpty)
             }
         } footer: {
-            Text(batch ? "Scan one barcode at a time. Swipe a queued book to remove it." : "Scanning checks both shelves without adding a book.")
+            if selectISBN != nil {
+                Text("This fills in the ISBN. Review the book before saving. Online lookup is optional.")
+            } else {
+                Text(batch ? "Scan one barcode at a time. Swipe a queued book to remove it." : "Scanning checks both shelves without adding a book.")
+            }
         }
     }
 
@@ -280,10 +305,10 @@ struct BookScanView: View {
                     }
                 }
             }
-            if matches.count == 1, let wish = matches.first, wish.shelf == .wishlist {
+            if matches.count == 1, let wish = matches.first, wish.shelf == .wishlist, !receiving.contains(where: { $0.id == wish.id }) {
                 Button("Mark owned · \(wish.title)", systemImage: "checkmark.circle") {
                     do {
-                        try BookService.organize([wish], profileID: profileID, change: .received, context: context)
+                        try BookService.add([], profileID: profileID, context: context, receiving: [wish])
                         remove([code])
                         notice = "Moved \(wish.title) to Owned."
                     } catch { self.error = error.localizedDescription }
@@ -324,6 +349,14 @@ struct BookScanView: View {
             return
         }
         typed = ""
+        if let selectISBN {
+            guard visible else { return }
+            visible = false
+            camera = false
+            selectISBN(code)
+            dismiss()
+            return
+        }
         guard !codes.contains(code), batch || codes.isEmpty else {
             notice = "This ISBN is already in the queue."
             return
@@ -355,13 +388,13 @@ struct BookScanView: View {
         persist()
     }
 
-    private func save() {
-        let books = stack.ready
+    private func save(_ books: [BookRecord], receiving wishes: [BookRecord]) {
         do {
-            try BookService.add(books, profileID: profileID, context: context, requireDistinctTitles: true)
-            let saved = Set(books.map(\.isbn))
+            try BookService.add(books, profileID: profileID, context: context,
+                                requireDistinctTitles: true, receiving: wishes)
+            let saved = Set((books + wishes).map(\.isbn))
             remove(saved)
-            notice = "Saved \(books.count) to \(shelf.label)."
+            notice = "Saved \(saved.count) to \(shelf.label)."
             if codes.isEmpty && !cacheWarning { dismiss() }
         } catch { self.error = error.localizedDescription }
     }

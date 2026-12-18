@@ -18,6 +18,12 @@ enum BookError: LocalizedError {
 
 @MainActor
 enum BookService {
+    nonisolated static func storyTimeBooks(profileID: UUID) -> FetchDescriptor<BookEntry> {
+        let shelf = BookShelf.owned.rawValue
+        return FetchDescriptor(predicate: #Predicate<BookEntry> { $0.profileID == profileID && $0.shelfRaw == shelf },
+                               sortBy: [SortDescriptor(\.title)])
+    }
+
     private static func library(_ id: UUID, context: ModelContext) throws -> [BookEntry] {
         let profiles = try context.fetch(FetchDescriptor<CareProfile>(predicate: #Predicate { $0.id == id }))
         guard let profile = profiles.first, !profile.isArchived, profile.profileType != .dog else {
@@ -27,9 +33,19 @@ enum BookService {
     }
 
     static func add(_ values: [BookRecord], profileID: UUID, context: ModelContext,
-                    requireDistinctTitles: Bool = false) throws {
+                    requireDistinctTitles: Bool = false, receiving wishes: [BookRecord] = []) throws {
         let entries = try library(profileID, context: context)
-        var isbns = Set(entries.map(\.isbn))
+        // Validate both parts of the review before mutating anything. A duplicate
+        // arriving via sync must never turn an ambiguous scan into a receipt.
+        let matches = Dictionary(grouping: entries, by: \.isbn)
+        guard Set(wishes.map(\.id)).count == wishes.count else { throw BookError.invalid }
+        let received = try wishes.map { wish -> BookEntry in
+            guard wish.profileID == profileID, wish.shelf == .wishlist, !wish.isbn.isEmpty,
+                  let sameISBN = matches[wish.isbn], sameISBN.count == 1,
+                  let entry = sameISBN.first, entry.summary == wish else { throw BookError.changed }
+            return entry
+        }
+        var isbns = Set(matches.keys)
         var ids = Set(entries.map(\.id))
         // A sync refresh can invalidate a CSV preview or a reviewed stack.
         // Individual additions still allow deliberately keeping different editions.
@@ -40,6 +56,11 @@ enum BookService {
             }
             guard value.isbn.isEmpty || isbns.insert(value.isbn).inserted else { throw BookError.duplicate }
             if requireDistinctTitles, !titles.insert(value.titleKey).inserted { throw BookError.titleConflict }
+        }
+        let now = Date()
+        for entry in received {
+            entry.shelfRaw = BookShelf.owned.rawValue
+            entry.updatedAt = now
         }
         for value in values { context.insert(BookEntry(value)) }
         guard PersistenceService.save(context: context) else { throw BookError.save }

@@ -69,6 +69,8 @@ CSV previews run on the device without online lookups. Exporting a CSV includes 
 
 If you choose an online lookup, Open Library receives the ISBNs or search text you provide. Cover requests use a catalog image identifier. These services also receive normal connection information, including your IP address. The app does not attach your profile, care history, notes, or photos to these requests. Avoid including personal details in online searches.
 
+Choosing a book for Story Time copies its title into that activity. Renaming or deleting a book leaves existing activity titles in place.
+
 Saved books, covers, locations, favorites, quantities, and notes follow the profile’s sync, backup, and deletion settings. People with access to a shared profile can see its books and wishlist. Sharing a wishlist separately sends only the text shown in the preview, which recipients can keep. It grants no profile access.
 
 ## Apple Maps and WeatherKit

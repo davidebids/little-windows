@@ -49,7 +49,11 @@ enum BookCSV {
         let columns = first.map { $0.lowercased().filter { $0.isLetter || $0.isNumber } }
         guard columns.contains("title") else { throw Issue.header }
         let library = existing.filter { $0.profileID == profileID }
-        var isbns = Set(library.map(\.isbn))
+        let stored = Dictionary(grouping: library.filter { !$0.isbn.isEmpty }, by: \.isbn)
+        var isbns = Set(stored.keys)
+        var wishesToReview = Set(stored.compactMap { code, matches in
+            matches.count == 1 && matches.first?.shelf == .wishlist ? code : nil
+        })
         var titles = Set(library.map(\.titleKey))
         var plan = Preview()
         for (offset, row) in rows.dropFirst().enumerated() {
@@ -84,6 +88,10 @@ enum BookCSV {
             )
             if !book.isValid || (!raw.isEmpty && code.isEmpty) || destination == nil {
                 plan.skipped.append("Row \(number) · \(title) · Check ISBN, shelf or copies")
+            } else if book.shelf == .owned, wishesToReview.remove(code) != nil {
+                // A prior wish is not a duplicate purchase. Reuse the editor's
+                // explicit matching flow without changing it during bulk import.
+                plan.similar.append(book)
             } else if !code.isEmpty && isbns.contains(code) {
                 plan.skipped.append("Row \(number) · \(title) · Repeated ISBN")
             } else if titles.contains(book.titleKey) {

@@ -366,4 +366,117 @@ final class BookLibraryTests: XCTestCase {
         XCTAssertEqual(combined.shelf, .owned)
         XCTAssertEqual(combined.quantity, 3)
     }
+
+    func testCSVOffersAnOwnedMatchForReviewWithoutSilentlyReplacingAWish() throws {
+        let id = UUID()
+        let wish = BookRecord(profileID: id, title: "A Wish", isbn: "9780306406157", notes: "Keep", shelf: .wishlist)
+        let csv = Data("Title,ISBN,Shelf,Copies\nNew name,0306406152,Owned,2\nAgain,9780306406157,Owned,1".utf8)
+        let plan = try BookCSV.preview(csv, profileID: id, shelf: .wishlist, existing: [wish])
+        XCTAssertTrue(plan.books.isEmpty)
+        XCTAssertEqual(plan.similar.count, 1)
+        XCTAssertEqual(plan.skipped.count, 1)
+        let linked = try XCTUnwrap(wish.linking(XCTUnwrap(plan.similar.first)))
+        XCTAssertEqual(linked.id, wish.id)
+        XCTAssertEqual(linked.title, wish.title)
+        XCTAssertEqual(linked.notes, wish.notes)
+        XCTAssertEqual(linked.quantity, 2)
+        XCTAssertEqual(linked.shelf, .owned)
+        let again = try BookCSV.preview(csv, profileID: id, shelf: .owned, existing: [linked])
+        XCTAssertTrue(again.similar.isEmpty)
+        XCTAssertEqual(again.skipped.count, 2)
+    }
+
+    func testPrintedISBNLabelsWorkInSearchAndImport() throws {
+        let id = UUID()
+        let book = BookRecord(profileID: id, title: "Example", isbn: "9780306406157")
+        for label in ["ISBN‑13: 978‑0‑306‑40615‑7", "ISBN 9780306406157", "isbn-10: 0-306-40615-2"] {
+            XCTAssertTrue(book.matches(label))
+            let plan = try BookCSV.preview(Data("Title,ISBN\nExample,\(label)".utf8),
+                                           profileID: id, shelf: .owned, existing: [])
+            XCTAssertEqual(plan.books.first?.isbn, book.isbn)
+        }
+        XCTAssertNil(BookISBN.normalized("ISBN-10: 9780306406157"))
+        XCTAssertNil(BookISBN.normalized("ISBN-13: 9780306406156"))
+        XCTAssertNil(BookISBN.normalized("Price: 9780306406157"))
+    }
+
+    func testExplicitTitleOnlyReceiptKeepsSavedEditionAndAnnotations() throws {
+        let id = UUID()
+        var wish = BookRecord(profileID: id, title: "A Story!", notes: "Gift", shelf: .wishlist, favorite: true)
+        var draft = BookRecord(profileID: id, title: "A story", author: "Sample Author", location: "Study")
+        let linked = try XCTUnwrap(wish.linking(draft))
+        XCTAssertEqual(linked.id, wish.id)
+        XCTAssertEqual(linked.shelf, .owned)
+        XCTAssertEqual(linked.author, draft.author)
+        XCTAssertEqual(linked.notes, wish.notes)
+        XCTAssertTrue(linked.favorite)
+        wish.isbn = "9780306406157"
+        XCTAssertEqual(wish.linking(draft)?.isbn, wish.isbn)
+        draft.isbn = "invalid"
+        XCTAssertNil(wish.linking(draft))
+        draft.isbn = ""
+        draft.title = "Something else"
+        XCTAssertNil(wish.linking(draft))
+    }
+
+    @MainActor
+    func testStackReceiptSkipsAmbiguousMatchesAndPreservesDetails() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let child = CareProfile(name: "Test Child")
+        context.insert(child)
+        let wish = BookRecord(profileID: child.id, title: "Wish", isbn: "9780306406157", notes: "Gift",
+                              shelf: .wishlist, favorite: true, cover: Data([1]))
+        let other = BookRecord(profileID: child.id, title: "Other", isbn: "9780804429573", shelf: .wishlist)
+        var duplicate = other
+        duplicate.id = UUID()
+        for book in [wish, other, duplicate] { context.insert(BookEntry(book)) }
+        try context.save()
+        let stored = try context.fetch(FetchDescriptor<BookEntry>()).compactMap(\.summary)
+        let review = BookScanReview(stored: stored, candidates: [])
+        let wishes = review.matchedWishes(for: [wish.isbn, other.isbn])
+        XCTAssertEqual(wishes.map(\.id), [wish.id])
+        let newBook = BookRecord(profileID: child.id, title: "New", isbn: "9798217144952")
+        try BookService.add([newBook], profileID: child.id, context: context,
+                            requireDistinctTitles: true, receiving: wishes)
+        let owned = try context.fetch(BookService.storyTimeBooks(profileID: child.id)).compactMap(\.record)
+        XCTAssertEqual(owned.map(\.title), ["New", "Wish"])
+        let received = try XCTUnwrap(owned.last)
+        XCTAssertEqual(received.id, wish.id)
+        XCTAssertEqual(received.cover, wish.cover)
+        XCTAssertEqual(received.notes, wish.notes)
+        XCTAssertTrue(received.favorite)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<CareEvent>()), 0)
+    }
+
+    @MainActor
+    func testStackReceiptIsAtomicAfterRemoteChangesOrProfileMismatch() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let child = CareProfile(name: "Sample Child")
+        let adult = CareProfile(profileType: .adult, name: "Sample Adult")
+        context.insert(child)
+        context.insert(adult)
+        let wish = BookRecord(profileID: child.id, title: "Wish", isbn: "9780306406157", shelf: .wishlist)
+        let newBook = BookRecord(profileID: child.id, title: "New", isbn: "9780804429573")
+        let saved = BookEntry(wish)
+        context.insert(saved)
+        context.insert(BookEntry(BookRecord(profileID: adult.id, title: "Private")))
+        try context.save()
+        XCTAssertThrowsError(try BookService.add([], profileID: adult.id, context: context, receiving: [wish]))
+        XCTAssertThrowsError(try BookService.add([wish], profileID: child.id, context: context, receiving: [wish]))
+        saved.notes = "Updated"
+        try context.save()
+        XCTAssertThrowsError(try BookService.add([newBook], profileID: child.id, context: context, receiving: [wish]))
+        let reviewed = try XCTUnwrap(saved.summary)
+        var conflict = wish
+        conflict.id = UUID()
+        context.insert(BookEntry(conflict))
+        try context.save()
+        XCTAssertThrowsError(try BookService.add([newBook], profileID: child.id, context: context, receiving: [reviewed]))
+        XCTAssertEqual(saved.record?.shelf, .wishlist)
+        XCTAssertEqual(saved.notes, "Updated")
+        XCTAssertTrue(try context.fetch(BookService.storyTimeBooks(profileID: child.id)).isEmpty)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BookEntry>()), 3)
+    }
 }

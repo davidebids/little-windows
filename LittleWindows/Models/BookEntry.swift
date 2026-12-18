@@ -9,7 +9,21 @@ enum BookShelf: String, CaseIterable, Codable {
 
 enum BookISBN {
     static func normalized(_ input: String) -> String? {
-        let text = input.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+        var text = input.uppercased().filter { !$0.isWhitespace && !"-‐‑–".contains($0) }
+        var expectedLength: Int?
+        if text.hasPrefix("ISBN") {
+            text.removeFirst(4)
+            // Recognize printed ISBN labels without consuming digits from a bare ISBN.
+            if text.hasPrefix("13:") || (text.hasPrefix("13") && text.count == 15) {
+                expectedLength = 13
+                text.removeFirst(2)
+            } else if text.hasPrefix("10:") || (text.hasPrefix("10") && text.count == 12) {
+                expectedLength = 10
+                text.removeFirst(2)
+            }
+            if text.first == ":" { text.removeFirst() }
+        }
+        if let expectedLength, text.count != expectedLength { return nil }
         let digits = text.compactMap { $0.isASCII ? $0.wholeNumberValue : nil }
         if text.count == 10 {
             guard digits.count == 10 || (digits.count == 9 && text.last == "X") else { return nil }
@@ -74,6 +88,10 @@ struct BookRecord: Codable, Identifiable, Equatable {
         guard edition.profileID == profileID, let code = BookISBN.normalized(edition.isbn),
               isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || BookISBN.normalized(isbn) == code else { return }
         isbn = code
+        fillMissingFields(from: edition)
+    }
+
+    private mutating func fillMissingFields(from edition: BookRecord) {
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { title = edition.title }
         if author.isEmpty { author = edition.author }
         if series.isEmpty { series = edition.series }
@@ -84,11 +102,15 @@ struct BookRecord: Codable, Identifiable, Equatable {
 
     /// Only an explicit choice in the editor can link a scanned edition to a saved title.
     func linking(_ candidate: BookRecord) -> BookRecord? {
-        guard id != candidate.id, profileID == candidate.profileID,
-              let code = BookISBN.normalized(candidate.isbn),
-              isbn == code || (isbn.isEmpty && !titleKey.isEmpty && titleKey == candidate.titleKey) else { return nil }
+        guard id != candidate.id, profileID == candidate.profileID else { return nil }
+        let code = BookISBN.normalized(candidate.isbn)
+        let noCode = candidate.isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard noCode || code != nil else { return nil }
+        let sameTitle = !titleKey.isEmpty && titleKey == candidate.titleKey
+        guard isbn == code || (sameTitle && (isbn.isEmpty || noCode)) else { return nil }
         var result = self
-        result.fillDetails(from: candidate)
+        if let code { result.isbn = code }
+        result.fillMissingFields(from: candidate)
         if candidate.shelf == .owned { result.shelf = .owned }
         result.favorite = favorite || candidate.favorite
         result.quantity = max(quantity, candidate.quantity)
@@ -110,6 +132,15 @@ struct BookScanReview {
     let byISBN: [String: [BookRecord]]
     let byTitle: [String: [BookRecord]]
     let ready: [BookRecord]
+
+    /// Ambiguous ISBNs need individual review, even when both records are wishes.
+    func matchedWishes(for codes: [String]) -> [BookRecord] {
+        codes.compactMap { code in
+            guard let matches = byISBN[code], matches.count == 1,
+                  let wish = matches.first, wish.shelf == .wishlist else { return nil }
+            return wish
+        }
+    }
 
     init(stored: [BookRecord], candidates: [BookRecord]) {
         let existing = Dictionary(grouping: stored.filter { !$0.isbn.isEmpty }, by: \.isbn)
