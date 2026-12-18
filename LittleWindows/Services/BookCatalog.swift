@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UIKit
 
-/// Only explicit catalog actions contact the network. Saved shelves use local thumbnails.
+/// Scanner lookups and explicit catalog actions use the network. Saved shelves use local thumbnails.
 actor BookCatalog {
     static let shared = BookCatalog()
     private let session = URLSession(configuration: .ephemeral)
@@ -118,10 +118,10 @@ actor BookCatalog {
         guard id > 0, let url = URL(string: "https://covers.openlibrary.org/b/id/\(id)-M.jpg?default=false") else {
             return nil
         }
-        return Self.coverData(try await load(url))
+        return coverData(try await load(url))
     }
 
-    static func coverData(_ data: Data) -> Data? {
+    func coverData(_ data: Data) -> Data? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

@@ -159,7 +159,7 @@ struct BooksView: View {
             HStack(spacing: 12) {
                 BookSymbol(icon: "books.vertical.fill", size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(profile.name)’s library").font(.title3.bold())
+                    Text("\(profile.name)’s Library").font(.title3.bold())
                     Label(profile.isSharedWithFamily ? "Family Sync profile" : "Private profile",
                           systemImage: profile.isSharedWithFamily ? "person.2.fill" : "lock.fill")
                         .font(.caption).foregroundStyle(.secondary)
@@ -219,12 +219,12 @@ struct BooksView: View {
 
     private var addOptions: [AppActionSheetOption] {
         [
-            .init(title: "Scan or enter ISBN", subtitle: "Check both shelves before adding", systemImage: "barcode.viewfinder", tint: .teal) { nextPanel = .check },
+            .init(title: "Scan or enter ISBN", subtitle: "Check Owned and Wishlist before adding", systemImage: "barcode.viewfinder", tint: .teal) { nextPanel = .check },
             .init(title: pendingCount > 0 ? "Resume stack (\(pendingCount))" : "Scan stack",
                   subtitle: "Review several books together", systemImage: "square.stack.3d.up.fill") { nextPanel = .batch },
             .init(title: "Search online", subtitle: "Find a title, author, or ISBN", systemImage: "globe", tint: .blue) { nextPanel = .search },
             .init(title: "Enter manually", subtitle: "Add a title without a barcode", systemImage: "square.and.pencil", tint: .orange) { nextPanel = .manual },
-            .init(title: "Import and export CSV", subtitle: "Transfer a collection", systemImage: "doc.text.fill", tint: .green) { nextPanel = .transfer }
+            .init(title: "Import and Export CSV", subtitle: "Transfer a collection", systemImage: "doc.text.fill", tint: .green) { nextPanel = .transfer }
         ]
     }
 
@@ -244,7 +244,7 @@ struct BooksView: View {
     private func controls(all: [BookRecord], displayed: [BookRecord]) -> some View {
         let items = all.filter { $0.shelf == shelf }
         return HStack {
-            AppSectionHeader(title: displayed.count == 1 ? "1 book" : "\(displayed.count) books")
+            AppSectionHeader(title: BookLibraryText.count(displayed.count))
             Spacer()
             Button { favorites.toggle() } label: {
                 Label("Favorites", systemImage: favorites ? "heart.fill" : "heart")
@@ -343,13 +343,36 @@ extension View {
     }
 }
 
+private struct BookShelfStatus: View {
+    let shelf: BookShelf
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let owned = shelf == .owned
+        let ink = owned
+            ? (scheme == .dark ? Color.mint : Color(red: 0.02, green: 0.41, blue: 0.24))
+            : (scheme == .dark ? Color(red: 0.75, green: 0.74, blue: 1) : Color.indigo)
+        HStack(spacing: 5) {
+            Image(systemName: owned ? "checkmark.circle.fill" : "bookmark.fill")
+                .accessibilityHidden(true)
+            Text(owned ? "Already owned" : "On wishlist")
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(ink)
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background((owned ? Color.green : .indigo).opacity(0.13), in: Capsule())
+    }
+}
+
 struct BookTile: View {
     let book: BookRecord
     var repeated = false
+    var showsShelfStatus = false
     var body: some View {
         HStack(spacing: 12) {
-            BookCover(book: book).frame(width: 48)
+            BookCover(book: book).frame(width: showsShelfStatus ? 68 : 48)
             VStack(alignment: .leading, spacing: 3) {
+                if showsShelfStatus { BookShelfStatus(shelf: book.shelf).padding(.bottom, 3) }
                 Text(book.title).font(.subheadline.weight(.semibold))
                 if !book.author.isEmpty { Text(book.author).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                 HStack(spacing: 5) {
@@ -421,16 +444,11 @@ struct BookDetails: View {
                             .buttonStyle(.borderedProminent)
                             .tint(AppTheme.accent)
                             .disabled(book.quantity >= 999 && book.shelf == .owned)
-                            Button {
+                            BookFavoriteButton(favorite: book.favorite) {
                                 var changed = book
                                 changed.favorite.toggle()
                                 update(changed, original: book)
-                            } label: {
-                                Image(systemName: book.favorite ? "heart.fill" : "heart")
-                                    .font(.title3).frame(width: 44, height: 44)
-                                    .background(.pink.opacity(0.11), in: Circle())
-                            }.buttonStyle(.plain).foregroundStyle(.pink)
-                                .accessibilityLabel(book.favorite ? "Remove favorite" : "Add to favorites")
+                            }
                         }
                     }.bookCardRow()
                     if book.shelf == .owned || ![book.location, book.series, book.language, book.isbn].allSatisfy(\.isEmpty) {
@@ -487,40 +505,151 @@ extension View {
     }
 }
 
+private struct BookFavoriteButton: View {
+    let favorite: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: favorite ? "heart.fill" : "heart")
+                .font(.title3).frame(width: 44, height: 44)
+                .background(.pink.opacity(0.11), in: Circle())
+        }
+        .buttonStyle(.plain).foregroundStyle(.pink)
+        .accessibilityLabel(favorite ? "Remove favorite" : "Add to favorites")
+    }
+}
+
+struct BookCopyCount: View {
+    @Binding var count: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            control("minus", "Remove a copy", -1)
+            Text(count, format: .number)
+                .font(.body.weight(.semibold).monospacedDigit())
+                .frame(minWidth: 32)
+            control("plus", "Add a copy", 1)
+        }
+        .background(AppTheme.accent.opacity(0.09), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Copies")
+        .accessibilityValue(String(count))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: count = min(999, count + 1)
+            case .decrement: count = max(1, count - 1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func control(_ symbol: String, _ label: String, _ delta: Int) -> some View {
+        Button { count += delta } label: {
+            Image(systemName: symbol)
+                .font(.subheadline.bold())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!(1...999).contains(count + delta))
+        .accessibilityLabel(label)
+    }
+}
+
+/// Keep the live SwiftData query outside the form. Typing only checks the
+/// two matching buckets, without copying notes or reading unrelated covers.
+struct BookEditorIndex {
+    private var byISBN: [String: [BookEntry]] = [:]
+    private var byTitle: [String: [BookEntry]] = [:]
+
+    init(_ entries: [BookEntry]) {
+        for entry in entries {
+            let code = entry.isbn
+            if !code.isEmpty { byISBN[code, default: []].append(entry) }
+            let key = BookRecord.titleKey(for: entry.title)
+            if !key.isEmpty { byTitle[key, default: []].append(entry) }
+        }
+    }
+
+    func matches(_ draft: BookRecord, isbn: String?) -> [BookEntry] {
+        let exact = isbn.flatMap { byISBN[$0] } ?? []
+        let titles = byTitle[draft.titleKey] ?? []
+        let candidates = exact + titles.filter { $0.isbn != isbn }
+        return candidates.filter { $0.id != draft.id && $0.profileID == draft.profileID }
+    }
+}
+
 struct BookEditor: View {
+    @Query private var entries: [BookEntry]
+    private let value: BookRecord
+    private let existing: Bool
+    private let fromCatalog: Bool
+    private let saved: (() -> Void)?
+
+    init(value: BookRecord, existing: Bool = false, fromCatalog: Bool = false, saved: (() -> Void)? = nil) {
+        self.value = value
+        self.existing = existing
+        self.fromCatalog = fromCatalog
+        self.saved = saved
+        let id = value.profileID
+        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == id })
+    }
+
+    var body: some View {
+        BookEditorForm(value: value, existing: existing, fromCatalog: fromCatalog,
+                       index: BookEditorIndex(entries), saved: saved)
+    }
+}
+
+private struct BookEditorForm: View {
+    let index: BookEditorIndex
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query private var entries: [BookEntry]
     @State private var draft: BookRecord
     @State private var error: String?
     @State private var photo: PhotosPickerItem?
     @State private var loadingPhoto = false
     @State private var original: BookRecord?
     @State private var confirmEdition = false
-    @State private var fetchingDetails = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var labelWidth: CGFloat = 82
+    @State private var lookupISBN: String?
+    @State private var resolvedISBN: String?
+    private var fetchingDetails: Bool { lookupISBN != nil }
     @State private var scanningISBN = false
+    @State private var customFormat = false
+    @State private var showingFormats = false
+    private static let formats: [(title: String, icon: String, tint: Color)] = [
+        ("Board book", "square.stack.3d.up.fill", .indigo),
+        ("Hardcover", "book.closed.fill", .blue),
+        ("Paperback", "book.fill", .teal),
+        ("Cloth book", "tshirt.fill", .pink),
+        ("Bath book", "drop.fill", .cyan),
+        ("Spiral-bound", "book.pages.fill", .orange),
+        ("E-book", "ipad", .purple),
+        ("Audiobook", "headphones", .green)
+    ]
     @State private var lookupMessage: String?
     private let saved: (() -> Void)?
 
-    init(value: BookRecord, existing: Bool = false, saved: (() -> Void)? = nil) {
+    init(value: BookRecord, existing: Bool, fromCatalog: Bool, index: BookEditorIndex, saved: (() -> Void)?) {
+        self.index = index
         _original = State(initialValue: existing ? value : nil)
+        _resolvedISBN = State(initialValue: fromCatalog ? BookISBN.normalized(value.isbn) : nil)
         self.saved = saved
         _draft = State(initialValue: value)
-        let id = value.profileID
-        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == id })
     }
 
-    private var duplicates: [BookRecord] {
-        let isbn = BookISBN.normalized(draft.isbn)
-        let key = draft.titleKey
-        return entries.compactMap(\.summary).filter { other in
-            other.id != draft.id && (other.isbn == isbn || (!key.isEmpty && other.titleKey == key))
-        }
+    private var needsCatalogDetails: Bool {
+        draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        draft.author.isEmpty || draft.cover == nil
     }
 
     var body: some View {
-        let matches = duplicates
         let code = BookISBN.normalized(draft.isbn)
+        let candidates = index.matches(draft, isbn: code)
+        let matches = candidates.compactMap(\.summary)
         let exactMatch = matches.contains { !$0.isbn.isEmpty && $0.isbn == code }
         let blocked = loadingPhoto || fetchingDetails || (exactMatch && original?.isbn != code)
             || draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -532,21 +661,13 @@ struct BookEditor: View {
                 Picker("Shelf", selection: $draft.shelf) {
                     ForEach(BookShelf.allCases, id: \.self) { Text($0.label).tag($0) }
                 }.pickerStyle(.segmented)
-                HStack(spacing: 18) {
-                    BookCover(book: draft).frame(width: 76)
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Book cover").font(.headline)
-                        PhotosPicker(selection: $photo, matching: .images) {
-                            Label(draft.cover == nil ? "Choose cover" : "Change cover", systemImage: "photo").font(.subheadline.weight(.medium))
-                        }.buttonStyle(.borderless)
-                        if loadingPhoto { ProgressView() }
-                        if draft.cover != nil {
-                            Button("Remove cover", role: .destructive) {
-                                photo = nil
-                                draft.cover = nil
-                            }.buttonStyle(.borderless).font(.subheadline)
-                        }
-                    }
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(spacing: 14))
+                layout {
+                    BookCover(book: draft).equatable().frame(width: 76)
+                    coverActions.frame(maxWidth: .infinity, alignment: .leading)
+                    BookFavoriteButton(favorite: draft.favorite) { draft.favorite.toggle() }
                 }.padding(.vertical, 5)
             }
             Section {
@@ -559,13 +680,15 @@ struct BookEditor: View {
                     }
                 }
             } header: { AppSectionHeader(title: "Book information") }
-            if code != nil {
+            if code != nil && !exactMatch && code != resolvedISBN && (needsCatalogDetails || fetchingDetails) {
                 Section {
-                    Button { fetchingDetails = true } label: {
-                        BookActionLabel(title: "Look up missing details", icon: "magnifyingglass", tint: .blue)
+                    if fetchingDetails {
+                        ProgressView("Looking up ISBN…")
+                    } else {
+                        Button { lookupISBN = code } label: {
+                            BookActionLabel(title: "Look up missing details", icon: "magnifyingglass", tint: .blue)
+                        }.disabled(loadingPhoto)
                     }
-                        .disabled(fetchingDetails || loadingPhoto)
-                    if fetchingDetails { ProgressView("Looking up ISBN…") }
                     if let lookupMessage { Text(lookupMessage).font(.footnote) }
                 } footer: {
                     Text("Sends this ISBN to Open Library. Existing details and covers are kept.")
@@ -590,7 +713,7 @@ struct BookEditor: View {
                         if original == nil, match.linking(draft) != nil {
                             Button(match.shelf == .wishlist && draft.shelf == .owned
                                    ? "Use this wish and mark owned" : "Update this saved book") {
-                                guard let current = entries.first(where: { $0.id == match.id })?.record,
+                                guard let current = candidates.first(where: { $0.id == match.id })?.record,
                                       let linked = current.linking(draft) else {
                                     error = BookError.changed.errorDescription
                                     return
@@ -606,14 +729,13 @@ struct BookEditor: View {
             }
             Section {
                 field("Series", text: $draft.series)
-                field("Format", prompt: "Board book, hardcover…", text: $draft.format)
+                formatPicker
                 field("Language", text: $draft.language)
                 if draft.shelf == .owned {
-                    Stepper("Copies  \(draft.quantity)", value: $draft.quantity, in: 1...999)
+                    editorRow("Copies") { BookCopyCount(count: $draft.quantity) }
                     field("Location", prompt: "Room or shelf", text: $draft.location)
                 }
-                Toggle(isOn: $draft.favorite) { Label("Favorite", systemImage: "heart.fill").tint(.pink) }
-                TextField("Notes", text: $draft.notes, axis: .vertical).lineLimit(2...6)
+                field("Notes", text: $draft.notes)
             } header: {
                 AppSectionHeader(title: "Details")
             } footer: {
@@ -637,17 +759,26 @@ struct BookEditor: View {
             Button("Add separate book", action: save)
             Button("Review matches", role: .cancel) {}
         }
+        .appActionSheet(isPresented: $showingFormats, title: "Book format",
+                        systemImage: "book.closed.fill", options: formatOptions)
         .sheet(isPresented: $scanningISBN) {
             NavigationStack {
-                BookScanView(profileID: draft.profileID, shelf: draft.shelf, batch: false) { draft.isbn = $0 }
+                BookScanView(profileID: draft.profileID, shelf: draft.shelf, batch: false) { isbn, fetch in
+                    draft.isbn = isbn
+                    lookupISBN = fetch && needsCatalogDetails ? isbn : nil
+                }
             }
         }
-        .onChange(of: code) { lookupMessage = nil }
-        .task(id: fetchingDetails) {
-            guard fetchingDetails else { return }
-            defer { fetchingDetails = false }
+        .onChange(of: code) {
             lookupMessage = nil
-            guard let code else { return }
+            if code != lookupISBN { lookupISBN = nil }
+            if code != resolvedISBN { resolvedISBN = nil }
+        }
+        .task(id: lookupISBN) {
+            guard let code = lookupISBN else { return }
+            defer { if !Task.isCancelled { lookupISBN = nil } }
+            lookupMessage = nil
+            guard !exactMatch else { return }
             do {
                 let hits = try await BookCatalog.shared.editions([code])
                 guard !Task.isCancelled, BookISBN.normalized(draft.isbn) == code else { return }
@@ -657,9 +788,8 @@ struct BookEditor: View {
                 }
                 let edition = await hit.draft(profileID: draft.profileID, shelf: draft.shelf)
                 guard !Task.isCancelled, BookISBN.normalized(draft.isbn) == code else { return }
-                let before = draft
                 draft.fillDetails(from: edition)
-                lookupMessage = before == draft ? "No additional details found." : "Review the details before saving."
+                resolvedISBN = code
             } catch {
                 if !Task.isCancelled { lookupMessage = "Lookup unavailable. Try again later or enter details manually." }
             }
@@ -669,7 +799,7 @@ struct BookEditor: View {
             loadingPhoto = true
             defer { loadingPhoto = false }
             guard let data = try? await photo.loadTransferable(type: Data.self),
-                  let image = BookCatalog.coverData(data) else {
+                  let image = await BookCatalog.shared.coverData(data) else {
                 if !Task.isCancelled { error = "Choose another cover image." }
                 return
             }
@@ -678,13 +808,107 @@ struct BookEditor: View {
         .bookError($error)
     }
 
+    private var coverActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Book cover").font(.headline)
+            if loadingPhoto {
+                ProgressView("Loading cover…")
+            } else if draft.cover == nil {
+                PhotosPicker(selection: $photo, matching: .images) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo").accessibilityHidden(true)
+                        Text("Choose cover")
+                    }.font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(AppTheme.accent)
+            } else {
+                HStack(spacing: 12) {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        PhotoActionIcon(systemImage: "photo", tint: AppTheme.accent, size: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change cover")
+                    Button(role: .destructive) {
+                        photo = nil
+                        draft.cover = nil
+                    } label: {
+                        PhotoActionIcon(systemImage: "trash", tint: .red, size: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove cover")
+                }
+            }
+        }
+    }
+
+    private var usesCustomFormat: Bool {
+        customFormat || (!draft.format.isEmpty && !Self.formats.contains { $0.title == draft.format })
+    }
+
+    private var formatOptions: [AppActionSheetOption] {
+        var options = Self.formats.map { format in
+            AppActionSheetOption(id: format.title, title: format.title, systemImage: format.icon,
+                                 tint: format.tint, isSelected: !usesCustomFormat && draft.format == format.title) {
+                customFormat = false
+                draft.format = format.title
+            }
+        }
+        options.append(.init(id: "other", title: "Other", systemImage: "square.and.pencil",
+                             tint: .orange, isSelected: usesCustomFormat) {
+            if !usesCustomFormat { draft.format = "" }
+            customFormat = true
+        })
+        options.append(.init(id: "none", title: "Not specified", systemImage: "minus.circle",
+                             tint: .secondary, isSelected: !usesCustomFormat && draft.format.isEmpty) {
+            customFormat = false
+            draft.format = ""
+        })
+        return options
+    }
+
+    @ViewBuilder private var formatPicker: some View {
+        let value = usesCustomFormat ? "Other" : (draft.format.isEmpty ? "Not specified" : draft.format)
+        Button { showingFormats = true } label: {
+            editorRow("Format") {
+                HStack {
+                    Text(value).foregroundStyle(AppTheme.accent)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Format")
+        .accessibilityValue(value)
+        if usesCustomFormat {
+            field("Other", prompt: "Book format", text: $draft.format)
+        }
+    }
+
+    private func editorRow<Content: View>(_ label: String, alignment: VerticalAlignment = .center,
+                                                 @ViewBuilder content: () -> Content) -> some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: 12))
+        return layout {
+            Text(label).fontWeight(.medium)
+                .frame(width: stacked ? nil : labelWidth, alignment: .leading)
+            content().frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.subheadline)
+        .padding(.vertical, 4)
+    }
+
     private func field(_ label: String, prompt: String = "Optional", text: Binding<String>) -> some View {
-        LabeledContent {
+        // Multiline TextField reports a different baseline for its placeholder.
+        editorRow(label, alignment: text.wrappedValue.isEmpty ? .center : .firstTextBaseline) {
             TextField(label, text: text, prompt: Text(prompt), axis: .vertical)
-                .multilineTextAlignment(.trailing).font(.subheadline)
-        } label: {
-            Text(label).font(.subheadline.weight(.medium))
-        }.labeledContentStyle(AdaptiveLabeledContentStyle()).padding(.vertical, 4)
+                .multilineTextAlignment(.leading)
+                .accessibilityLabel(label)
+        }
     }
 
     private func save() {

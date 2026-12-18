@@ -78,7 +78,9 @@ struct BookRecord: Codable, Identifiable, Equatable {
         }
     }
 
-    var titleKey: String {
+    var titleKey: String { Self.titleKey(for: title) }
+
+    static func titleKey(for title: String) -> String {
         title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .filter { $0.isLetter || $0.isNumber }
     }

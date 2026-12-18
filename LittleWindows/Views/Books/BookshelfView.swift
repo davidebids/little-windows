@@ -109,12 +109,25 @@ private struct ShelfLedge: View {
     }
 }
 
-struct BookCover: View {
-    let book: BookRecord
-    var onShelf = false
+struct BookCover: View, Equatable {
+    private let id: UUID
+    private let title: String
+    private let data: Data?
+    private let onShelf: Bool
+    private let favorite: Bool
+    private let quantity: Int
+
+    init(book: BookRecord, onShelf: Bool = false) {
+        id = book.id
+        title = book.title
+        data = book.cover
+        self.onShelf = onShelf
+        favorite = onShelf && book.favorite
+        quantity = onShelf ? book.quantity : 1
+    }
 
     var body: some View {
-        let image = book.cover.flatMap { UIImage(data: $0) }
+        let image = data.flatMap { UIImage(data: $0) }
         let ratio = image.map { $0.size.width / max(1, $0.size.height) } ?? 0.73
         Color.clear.aspectRatio(0.73, contentMode: .fit)
             .overlay(alignment: onShelf ? .bottom : .center) {
@@ -137,11 +150,11 @@ struct BookCover: View {
                     .shadow(color: .black.opacity(0.25), radius: 1, x: 1, y: 1)
                     .shadow(color: .black.opacity(onShelf ? 0.24 : 0.12), radius: 4, x: 2, y: 3)
                     .overlay(alignment: .topTrailing) {
-                        if onShelf && book.favorite { favoriteRibbon }
+                        if onShelf && favorite { favoriteRibbon }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if onShelf && book.quantity > 1 {
-                            Text("×\(book.quantity)").font(.caption2.bold()).foregroundStyle(.white)
+                        if onShelf && quantity > 1 {
+                            Text("×\(quantity)").font(.caption2.bold()).foregroundStyle(.white)
                                 .padding(.horizontal, 6).padding(.vertical, 3)
                                 .background(.black.opacity(0.68), in: Capsule()).padding(4)
                         }
@@ -172,7 +185,7 @@ struct BookCover: View {
 
     private var clothCover: some View {
         let colors: [Color] = [.indigo, .teal, .brown, .purple, .pink, .blue]
-        let color = colors[Int(book.id.uuid.0) % colors.count]
+        let color = colors[Int(id.uuid.0) % colors.count]
         return Rectangle().fill(color.gradient)
             .overlay(.black.opacity(0.18))
             .overlay {
@@ -181,7 +194,7 @@ struct BookCover: View {
                     VStack(spacing: w * 0.09) {
                         Image(systemName: "book.fill").font(.system(size: w * 0.19))
                         if w > 70 {
-                            Text(book.title)
+                            Text(title)
                                 .font(.system(size: w * 0.14, weight: .bold, design: .serif))
                                 .lineLimit(4).minimumScaleFactor(0.75).multilineTextAlignment(.center)
                             Capsule().frame(width: w * 0.26, height: 1)

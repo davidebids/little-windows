@@ -2,6 +2,20 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum BookLibraryText {
+    static func count(_ value: Int) -> String {
+        value == 1 ? "1 book" : "\(value) books"
+    }
+
+    static func exportBreakdown(_ books: [BookRecord]) -> String {
+        let counts = books.reduce(into: [BookShelf: Int]()) { $0[$1.shelf, default: 0] += 1 }
+        return BookShelf.allCases.compactMap { shelf in
+            guard let count = counts[shelf] else { return nil }
+            return counts.count == 1 ? shelf.label : "\(shelf.label) (\(count))"
+        }.joined(separator: " · ")
+    }
+}
+
 struct BookOrganizer: View {
     let profileID: UUID
     let books: [BookRecord]
@@ -120,7 +134,7 @@ struct BookDuplicateReview: View {
             if groups.isEmpty {
                 ContentUnavailableView("No repeated ISBNs", systemImage: "checkmark.circle")
             } else {
-                Text("Compare both shelves. Combine repeated scans of one edition, or edit an incorrect ISBN.")
+                Text("Compare Owned and Wishlist. Combine repeated scans of one edition, or edit an incorrect ISBN.")
                     .font(.callout).foregroundStyle(.secondary)
                 ForEach(groups.keys.sorted(), id: \.self) { code in
                     Section("ISBN \(code)") {
@@ -197,7 +211,8 @@ private struct CombineBooksView: View {
                     Section("Combined entry · \(result.shelf.label)") {
                         BookTile(book: result)
                         if result.shelf == .owned {
-                            Stepper("Total physical copies  \(copies)", value: $copies, in: 1...999)
+                            LabeledContent("Total physical copies") { BookCopyCount(count: $copies) }
+                                .labeledContentStyle(AdaptiveLabeledContentStyle())
                         }
                         if !result.location.isEmpty { LabeledContent("Location", value: result.location) }
                         if !result.series.isEmpty { LabeledContent("Series", value: result.series) }
@@ -293,7 +308,7 @@ struct BookTransfer: View {
                         }
                     }
                     if !plan.books.isEmpty {
-                        Button("Add \(plan.books.count) books", action: save).disabled(busy)
+                        Button("Add \(BookLibraryText.count(plan.books.count))", action: save).disabled(busy)
                     }
                     Button(status == nil ? "Cancel import" : "Close preview", role: .cancel) { preview = nil }
                 }
@@ -318,18 +333,21 @@ struct BookTransfer: View {
                     }
                 }
             }
+            let exportBooks = entries.compactMap(\.summary)
             Section {
                 Button {
-                    file = BookCSVDocument(books: entries.compactMap(\.summary))
+                    file = BookCSVDocument(books: exportBooks)
                     exporting = true
                 } label: {
-                    BookActionLabel(title: "Export both shelves", subtitle: "\(entries.count) books", icon: "square.and.arrow.up.fill")
-                }.disabled(entries.isEmpty || busy)
+                    BookActionLabel(title: "Export \(BookLibraryText.count(exportBooks.count)) as CSV",
+                                    subtitle: exportBooks.isEmpty ? nil : BookLibraryText.exportBreakdown(exportBooks),
+                                    icon: "square.and.arrow.up.fill")
+                }.disabled(exportBooks.isEmpty || busy)
             } footer: {
                 Text("CSV excludes notes, locations, covers, and profile details. Use the JSON backup in Settings for a complete backup.")
             }
         }
-        .navigationTitle("Import and export")
+        .navigationTitle("Import and Export")
         .bookListStyle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .sheet(item: $reviewing) { book in
@@ -379,7 +397,7 @@ struct BookTransfer: View {
         guard let plan = preview else { return }
         do {
             try BookService.add(plan.books, profileID: profileID, context: context, requireDistinctTitles: true)
-            status = "Added \(plan.books.count) books. Skipped \(plan.skipped.count)."
+            status = "Added \(BookLibraryText.count(plan.books.count)). Skipped \(plan.skipped.count)."
             if plan.similar.isEmpty { preview = nil }
             else { preview?.books = [] }
         } catch { self.error = error.localizedDescription }

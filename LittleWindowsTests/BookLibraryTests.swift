@@ -4,6 +4,35 @@ import XCTest
 @testable import LittleWindows
 
 final class BookLibraryTests: XCTestCase {
+    func testExportLabelsCountBookEntriesAndOnlyIncludedShelves() {
+        let profile = UUID()
+        let owned = BookRecord(profileID: profile, title: "Sample book", quantity: 3)
+        let wish = BookRecord(profileID: profile, title: "Another title", shelf: .wishlist)
+        XCTAssertEqual(BookLibraryText.count(0), "0 books")
+        XCTAssertEqual(BookLibraryText.count(1), "1 book")
+        XCTAssertEqual(BookLibraryText.count(2), "2 books")
+        XCTAssertEqual(BookLibraryText.exportBreakdown([]), "")
+        XCTAssertEqual(BookLibraryText.exportBreakdown([owned]), "Owned")
+        XCTAssertEqual(BookLibraryText.exportBreakdown([wish]), "Wishlist")
+        XCTAssertEqual(BookLibraryText.exportBreakdown([wish, owned]), "Owned (1) · Wishlist (1)")
+    }
+
+    @MainActor
+    func testEditorIndexKeepsBothKindsOfMatchesWithoutDuplicates() {
+        let id = UUID()
+        let draft = BookRecord(profileID: id, title: "Café!", isbn: "9780306406157")
+        let exact = BookEntry(BookRecord(profileID: id, title: "Same ISBN", isbn: draft.isbn))
+        let both = BookEntry(BookRecord(profileID: id, title: "Cafe", isbn: draft.isbn))
+        let wish = BookEntry(BookRecord(profileID: id, title: "CAFE", shelf: .wishlist))
+        let unrelated = BookEntry(BookRecord(profileID: UUID(), title: draft.title, isbn: draft.isbn))
+        let index = BookEditorIndex([wish, exact, both, BookEntry(draft), unrelated])
+        XCTAssertEqual(index.matches(draft, isbn: draft.isbn).map(\.id), [exact.id, both.id, wish.id])
+        XCTAssertEqual(index.matches(draft, isbn: nil).map(\.id), [wish.id, both.id])
+        XCTAssertTrue(index.matches(BookRecord(profileID: id), isbn: nil).isEmpty)
+        wish.title = "Different title"
+        XCTAssertTrue(BookEditorIndex([wish]).matches(draft, isbn: nil).isEmpty)
+    }
+
     func testISBNNormalizationRejectsNonBooksAndInvalidChecksums() {
         XCTAssertEqual(BookISBN.normalized("0-306-40615-2"), "9780306406157")
         XCTAssertEqual(BookISBN.normalized("0 8044 2957 x"), "9780804429573")

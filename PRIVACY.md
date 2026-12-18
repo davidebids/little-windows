@@ -12,7 +12,7 @@ Little Windows is a local-first home organizer and optional care tracker for chi
 - Little Windows does not send your care data to the developer and does not use a developer-operated app server.
 - Little Windows does not include advertising SDKs, third-party analytics SDKs, or cross-app tracking.
 - Optional Apple services—including iCloud, CloudKit sharing, Maps, WeatherKit, notifications, widgets, Live Activities, and Watch connectivity—process limited information needed to provide the features you choose.
-- Optional book lookups send search terms or ISBNs to Open Library and request covers from its image service.
+- By default, the book scanner sends new ISBNs to Open Library for details and cover art. You can turn off automatic lookup in the scanner.
 - You control data export, Family Sync participation, and deletion from within the app.
 
 ## Information You May Enter
@@ -63,11 +63,11 @@ Apple processes information used by iCloud and CloudKit under [Apple's Privacy P
 
 ## Books
 
-Local bookshelf searches and ISBN checks work on your device. If you choose to scan, the camera reads book barcodes on the device. Little Windows does not save or upload camera frames. Unfinished stacks keep ISBNs, downloaded book details, and covers on this device for the selected profile and shelf. They stay out of Family Sync and JSON backups. You can remove individual scans or clear the stack.
+Bookshelf searches and matching against saved ISBNs run on your device. The camera reads book barcodes on the device. Little Windows does not save or upload camera frames. Unfinished stacks keep ISBNs, downloaded book details, and covers on this device for the selected profile and shelf. They stay out of Family Sync and JSON backups. You can remove individual scans or clear the stack.
 
 CSV previews run on the device without online lookups. Exporting a CSV includes both shelves with titles, authors, ISBNs, series, formats, languages, shelf names, quantities, and favorite status. It omits the profile name, locations, notes, and covers.
 
-If you choose an online lookup, Open Library receives the ISBNs or search text you provide. Cover requests use a catalog image identifier. These services also receive normal connection information, including your IP address. The app does not attach your profile, care history, notes, or photos to these requests. Avoid including personal details in online searches.
+When you scan or submit an ISBN in the scanner, Little Windows checks both shelves on the selected profile first. By default it sends unmatched ISBNs to Open Library. Turn off **Look up new ISBNs automatically** in the scanner to keep those checks local. Manual online lookups and searches send the ISBNs or search text you provide to Open Library. Cover requests use a catalog image identifier. These services also receive normal connection information, including your IP address. The app does not attach your profile, care history, notes, or photos to these requests. Avoid including personal details in online searches.
 
 Choosing a book for Story Time copies its title into that activity. Renaming or deleting a book leaves existing activity titles in place.
 

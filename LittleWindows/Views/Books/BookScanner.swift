@@ -7,7 +7,7 @@ struct BookScanView: View {
     let profileID: UUID
     let shelf: BookShelf
     let batch: Bool
-    private let selectISBN: ((String) -> Void)?
+    private let selectISBN: ((String, Bool) -> Void)?
     @Query private var entries: [BookEntry]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -22,16 +22,18 @@ struct BookScanView: View {
     @State private var failed = Set<String>()
     @State private var typed = ""
     @State private var draft: BookRecord?
-    @State private var camera = false
     @State private var cameraFailed = false
-    @State private var lookingUp = false
+    @AppStorage("books.automaticISBNLookup") private var automaticLookup = true
+    @State private var pending = Set<String>()
+    @State private var interrupted = Set<String>()
+    private var lookingUp: Bool { !pending.isEmpty }
     @State private var error: String?
     @State private var restored = false
     @State private var review = false
     @State private var visible = true
     @State private var notice: String?
 
-    init(profileID: UUID, shelf: BookShelf, batch: Bool, selectISBN: ((String) -> Void)? = nil) {
+    init(profileID: UUID, shelf: BookShelf, batch: Bool, selectISBN: ((String, Bool) -> Void)? = nil) {
         self.profileID = profileID
         self.shelf = shelf
         self.batch = batch && selectISBN == nil
@@ -52,6 +54,9 @@ struct BookScanView: View {
         let included = receiving == wishes ? receiving : []
         let total = ready.count + included.count
         let unknown = codes.filter { known[$0] == nil && results[$0] == nil }
+        let remainingLookups = unknown.filter { !pending.contains($0) }
+        // Appending a scan must not cancel the request already in flight.
+        let group = Array(codes.lazy.filter { pending.contains($0) }.prefix(20))
         List {
             if cacheWarning {
                 Section {
@@ -82,16 +87,14 @@ struct BookScanView: View {
                     }.bookCardRow()
                 }
                 Section {
-                    if !unknown.isEmpty {
+                    if !remainingLookups.isEmpty {
+                        let retry = remainingLookups.contains { failed.contains($0) || interrupted.contains($0) }
                         Button {
-                            failed.removeAll()
-                            lookingUp = true
+                            pending.formUnion(remainingLookups)
                         } label: {
-                            if lookingUp { ProgressView("Looking up books…") }
-                            else {
-                                BookActionLabel(title: "Look up \(unknown.count) online", subtitle: "Open Library", icon: "globe", tint: .blue)
-                            }
-                        }.disabled(lookingUp)
+                            BookActionLabel(title: retry ? "Retry lookup" : "Look up \(remainingLookups.count) online",
+                                            subtitle: "Open Library", icon: "globe", tint: .blue)
+                        }
                     }
                     if batch {
                         Button {
@@ -122,12 +125,8 @@ struct BookScanView: View {
                         }
                     } else {
                         Button("Check another book", systemImage: "barcode.viewfinder") {
-                            codes.removeAll(); results.removeAll(); notice = nil
-                        }.disabled(lookingUp)
-                    }
-                } footer: {
-                    if !unknown.isEmpty {
-                        Text("Only online lookups send ISBNs to Open Library. Check the suggested editions before saving.")
+                            remove(Set(codes))
+                        }
                     }
                 }
                 Section {
@@ -140,7 +139,9 @@ struct BookScanView: View {
                             }
                     }
                 } header: {
-                    AppSectionHeader(title: batch ? "Scanned books" : "On this profile", subtitle: batch ? "\(codes.count)" : nil)
+                    let onShelf = codes.first.map { known[$0] != nil } ?? false
+                    AppSectionHeader(title: batch ? "Scanned books" : (onShelf ? "On this profile" : "Book details"),
+                                     subtitle: batch ? "\(codes.count)" : nil)
                 }
             }
         }
@@ -168,23 +169,20 @@ struct BookScanView: View {
         }
         .onChange(of: wishes) { receiving = [] }
         .onChange(of: review) { if !review { receiving = [] } }
+        .onChange(of: phase) { if phase == .active { cameraFailed = false } }
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .task { await restore() }
         .confirmationDialog("Clear all pending scans?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear stack", role: .destructive) {
-                codes.removeAll()
-                results.removeAll()
                 restored = true
-                persist()
-                failed.removeAll()
-                notice = nil
-                review = false
+                remove(Set(codes))
             }
         }
-        .task(id: lookingUp) { await lookup(unknown) }
+        .onChange(of: automaticLookup) { if !automaticLookup { pending.removeAll() } }
+        .task(id: group.first) { await lookup(group) }
         .sheet(item: $draft) { book in
-            NavigationStack { BookEditor(value: book) {
+            NavigationStack { BookEditor(value: book, fromCatalog: results[book.isbn] != nil) {
                 remove([book.isbn])
                 if !batch { dismiss() }
             } }
@@ -217,76 +215,64 @@ struct BookScanView: View {
             codes = pending
             results = loaded
             restored = true
-            if !codes.isEmpty { notice = "Resumed \(codes.count) pending scans." }
+            if !codes.isEmpty {
+                notice = codes.count == 1 ? "Resumed 1 pending scan." : "Resumed \(codes.count) pending scans."
+            }
         } catch {
             cacheWarning = true
             self.error = "The saved stack could not be read. Close to try again later or discard pending scans."
         }
     }
 
-    private func lookup(_ unknown: [String]) async {
-        guard lookingUp else { return }
-        defer { lookingUp = false }
-        notice = nil
-        for offset in stride(from: 0, to: unknown.count, by: 20) {
+    private func lookup(_ group: [String]) async {
+        guard !group.isEmpty, !Task.isCancelled else { return }
+        let known = stack.byISBN
+        let requested = group.filter { pending.contains($0) && known[$0] == nil && results[$0] == nil }
+        defer {
+            if !Task.isCancelled { pending.subtract(group) }
+        }
+        guard !requested.isEmpty else { return }
+        failed.subtract(requested)
+        interrupted.subtract(requested)
+        do {
+            let hits = try await BookCatalog.shared.editions(requested)
             guard !Task.isCancelled else { return }
-            let group = unknown.dropFirst(offset).prefix(20).filter { codes.contains($0) }
-            guard !group.isEmpty else { continue }
-            do {
-                let hits = try await BookCatalog.shared.editions(group)
-                failed.formUnion(Set(group).subtracting(hits.map(\.isbn)))
-                for hit in hits {
-                    guard !Task.isCancelled else { return }
-                    let book = await hit.draft(profileID: profileID, shelf: shelf)
-                    if codes.contains(hit.isbn) && !Task.isCancelled {
-                        results[hit.isbn] = book
-                        if batch {
-                            do { try store.resolve(book) }
-                            catch { cacheWarning = true }
-                        }
-                    }
+            failed.formUnion(Set(requested).intersection(pending).subtracting(hits.map(\.isbn)))
+            for hit in hits {
+                guard !Task.isCancelled else { return }
+                guard pending.contains(hit.isbn) else { continue }
+                let book = await hit.draft(profileID: profileID, shelf: shelf)
+                guard !Task.isCancelled, pending.contains(hit.isbn) else { continue }
+                results[hit.isbn] = book
+                if batch {
+                    do { try store.resolve(book) }
+                    catch { cacheWarning = true }
                 }
-            } catch {
-                if !Task.isCancelled {
-                    notice = "Lookup interrupted. Retry the remaining ISBNs or enter their details by hand."
-                }
-                return
             }
+        } catch {
+            if !Task.isCancelled { interrupted.formUnion(Set(requested).intersection(pending)) }
         }
     }
 
     @ViewBuilder private var capture: some View {
         Section {
-            if camera && !cameraFailed && phase == .active && visible && draft == nil {
-                BookCamera(onCode: { captureCode($0) }, unavailable: { cameraFailed = true })
-                    .frame(height: 190).listRowInsets(EdgeInsets())
-            } else if cameraFailed {
+            if cameraFailed {
                 Text("Camera unavailable. Enter the printed ISBN below or check camera access in Settings.")
-            } else {
-                Button {
-                    Task {
-                        guard DataScannerViewController.isSupported,
-                              await AVCaptureDevice.requestAccess(for: .video),
-                              DataScannerViewController.isAvailable else {
-                            cameraFailed = true
-                            return
-                        }
-                        camera = true
-                    }
-                } label: {
-                    BookActionLabel(title: "Start camera", subtitle: "Scan the barcode on the back cover", icon: "barcode.viewfinder", tint: .teal)
-                }
+            } else if phase == .active && visible && draft == nil {
+                BookCameraPreview(onCode: captureCode, unavailable: { cameraFailed = true })
+                    .frame(height: 190).listRowInsets(EdgeInsets())
             }
             HStack {
                 TextField("Enter ISBN-10 or ISBN-13", text: $typed)
                     .keyboardType(.asciiCapable).autocorrectionDisabled().onSubmit { captureCode(typed) }
                 Button(batch ? "Queue" : (selectISBN == nil ? "Check" : "Use")) { captureCode(typed) }.buttonStyle(.bordered).disabled(typed.isEmpty)
             }
+            Toggle("Look up new ISBNs automatically", isOn: $automaticLookup)
         } footer: {
-            if selectISBN != nil {
-                Text("This fills in the ISBN. Review the book before saving. Online lookup is optional.")
+            if automaticLookup {
+                Text("New ISBNs go to Open Library for book details and covers. Owned and Wishlist are checked first. Review before saving.")
             } else {
-                Text(batch ? "Scan one barcode at a time. Swipe a queued book to remove it." : "Scanning checks both shelves without adding a book.")
+                Text("Check Owned and Wishlist on this device. You can look up missing details separately.")
             }
         }
     }
@@ -297,12 +283,9 @@ struct BookScanView: View {
                 NavigationLink {
                     BookDetails(bookID: match.id, profileID: profileID)
                 } label: {
-                    VStack(alignment: .leading) {
-                        Label(match.shelf == .wishlist ? "On wishlist" : "Already owned",
-                              systemImage: match.shelf == .wishlist ? "bookmark.fill" : "checkmark.circle.fill")
-                            .font(.caption.bold()).foregroundStyle(match.shelf == .wishlist ? Color.indigo : .green)
-                        BookTile(book: entries.first(where: { $0.id == match.id })?.record ?? match)
-                    }
+                    BookTile(book: entries.first(where: { $0.id == match.id })?.record ?? match,
+                             showsShelfStatus: true)
+                        .padding(.vertical, 4)
                 }
             }
             if matches.count == 1, let wish = matches.first, wish.shelf == .wishlist, !receiving.contains(where: { $0.id == wish.id }) {
@@ -335,25 +318,31 @@ struct BookScanView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Text(code).font(.body.monospacedDigit())
-                Text(failed.contains(code) ? "No catalog details available" : "No saved ISBN match").foregroundStyle(.secondary)
-                Button("Enter details manually") {
-                    draft = BookRecord(profileID: profileID, isbn: code, shelf: shelf)
-                }.buttonStyle(.borderless)
+                if pending.contains(code) {
+                    ProgressView("Looking up book…")
+                } else {
+                    Text(interrupted.contains(code) ? "Lookup unavailable. Retry or enter details manually."
+                         : failed.contains(code) ? "No catalog details available" : "No saved ISBN match")
+                        .foregroundStyle(.secondary)
+                    Button("Enter details manually") {
+                        draft = BookRecord(profileID: profileID, isbn: code, shelf: shelf)
+                    }.buttonStyle(.borderless)
+                }
             }
         }
     }
 
     private func captureCode(_ input: String) {
+        guard visible, !review, draft == nil else { return }
         guard let code = BookISBN.normalized(input) else {
             error = "Enter a valid ISBN-10 or ISBN-13."
             return
         }
         typed = ""
+        let fetch = automaticLookup && !entries.contains { $0.isbn == code }
         if let selectISBN {
-            guard visible else { return }
             visible = false
-            camera = false
-            selectISBN(code)
+            selectISBN(code, fetch)
             dismiss()
             return
         }
@@ -363,7 +352,7 @@ struct BookScanView: View {
         }
         codes.append(code)
         persist()
-        failed.remove(code)
+        if fetch { pending.insert(code) }
         notice = batch ? "Last scan · \(code)" : nil
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
@@ -383,6 +372,8 @@ struct BookScanView: View {
         codes.removeAll { removed.contains($0) }
         for code in removed { results[code] = nil }
         failed.subtract(removed)
+        interrupted.subtract(removed)
+        pending.subtract(removed)
         if codes.isEmpty { review = false }
         notice = nil
         persist()
@@ -397,6 +388,34 @@ struct BookScanView: View {
             notice = "Saved \(saved.count) to \(shelf.label)."
             if codes.isEmpty && !cacheWarning { dismiss() }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Camera access belongs to the visible capture surface. Returning from a
+/// review, sheet or background session starts a fresh scanner.
+private struct BookCameraPreview: View {
+    let onCode: (String) -> Void
+    let unavailable: () -> Void
+    @State private var ready = false
+
+    var body: some View {
+        Group {
+            if ready {
+                BookCamera(onCode: onCode, unavailable: unavailable)
+            } else {
+                ProgressView("Opening camera…").frame(maxWidth: .infinity)
+            }
+        }
+        .task {
+            guard DataScannerViewController.isSupported else { unavailable(); return }
+            let allowed = await AVCaptureDevice.requestAccess(for: .video)
+            guard !Task.isCancelled else { return }
+            if allowed && DataScannerViewController.isAvailable {
+                ready = true
+            } else {
+                unavailable()
+            }
+        }
     }
 }
 
@@ -420,6 +439,7 @@ private struct BookCamera: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
 
     static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) {
+        controller.delegate = nil
         controller.stopScanning()
     }
 
