@@ -3,8 +3,8 @@ import PDFKit
 import SwiftData
 import SwiftUI
 
-// This is the entire export surface. Only the PDF includes the display
-// name and covers. Never pass the profile or notes to a share provider.
+// Both formats include the display name. Only the PDF includes covers.
+// Never pass the profile object or personal notes to a share provider.
 struct WishlistDocument: Equatable {
     struct Item: Equatable {
         let title: String
@@ -27,10 +27,10 @@ struct WishlistDocument: Equatable {
     }
 
     let items: [Item]
-    var pdfProfileName = ""
+    let profileName: String
 
-    var pdfTitle: String {
-        let name = pdfProfileName.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    var heading: String {
+        let name = profileName.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return name.isEmpty ? Self.title : "\(name)’s \(Self.title)"
     }
 
@@ -38,12 +38,12 @@ struct WishlistDocument: Equatable {
 
     var message: String {
         guard !items.isEmpty else { return "" }
-        let heading = "📚 \(Self.title) · \(BookLibraryText.count(items.count))"
+        let header = "📚 \(heading) · \(BookLibraryText.count(items.count))"
         let books = items.enumerated().map { index, item in
             ["\(index + 1). \(item.title)", item.byline, item.edition, item.isbn]
                 .filter { !$0.isEmpty }.joined(separator: "\n")
         }
-        return ([heading] + books).joined(separator: "\n\n")
+        return ([header] + books).joined(separator: "\n\n")
     }
 }
 
@@ -51,7 +51,7 @@ struct WishlistShare: View {
     @Environment(\.dismiss) private var dismiss
     @Query private var entries: [BookEntry]
     @State private var selection = Set<UUID>()
-    @State private var withCovers = false
+    @State private var asPDF = false
     @State private var previewing = false
 
     private let profile: CareProfile
@@ -83,7 +83,7 @@ struct WishlistShare: View {
                     .font(.subheadline.weight(.medium)).textCase(nil)
                 }
             } footer: {
-                Label("Only the selected books are shared. Recipients can’t access your profile, notes or future changes.",
+                Label("Shares the profile name and selected books. Notes and future changes stay private.",
                       systemImage: "lock.fill")
             }
         }
@@ -93,18 +93,16 @@ struct WishlistShare: View {
                 ContentUnavailableView("No wishes to share", systemImage: "books.vertical")
             }
         }
-        .navigationTitle("Share wishlist")
+        .navigationTitle("Share Wishlist")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         .safeAreaInset(edge: .bottom) {
             if !entries.isEmpty {
                 VStack(spacing: 12) {
-                    Picker("Share as", selection: $withCovers) {
+                    Picker("Share as", selection: $asPDF) {
                         Text("Message").tag(false)
-                        Text("PDF with covers").tag(true)
+                        Text("PDF").tag(true)
                     }.pickerStyle(.segmented)
-                    if withCovers {
-                        Text("Includes \(profile.name)’s name and saved covers.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                    if asPDF {
                         Button { previewing = true } label: {
                             Label("Preview PDF", systemImage: "doc.richtext").frame(maxWidth: .infinity)
                         }
@@ -112,7 +110,7 @@ struct WishlistShare: View {
                     } else {
                         HStack {
                             Button("Preview") { previewing = true }.buttonStyle(.bordered)
-                            WishlistMessageLink(message: document(chosen).message)
+                            WishlistMessageLink(document: document(chosen))
                         }
                     }
                 }
@@ -121,15 +119,15 @@ struct WishlistShare: View {
             }
         }
         .navigationDestination(isPresented: $previewing) {
-            WishlistPreview(document: document(chosen), withCovers: withCovers)
+            WishlistPreview(document: document(chosen), asPDF: asPDF)
         }
     }
 
     private func document(_ chosen: [BookEntry]) -> WishlistDocument {
         WishlistDocument(items: chosen.compactMap { entry in
             guard let book = entry.summary else { return nil }
-            return WishlistDocument.Item(book, cover: withCovers ? entry.cover : nil)
-        }, pdfProfileName: withCovers ? profile.name : "")
+            return WishlistDocument.Item(book, cover: asPDF ? entry.cover : nil)
+        }, profileName: profile.name)
     }
 
     private func row(_ book: BookRecord, source: BookEntry) -> some View {
@@ -157,10 +155,10 @@ struct WishlistShare: View {
 }
 
 private struct WishlistMessageLink: View {
-    let message: String
+    let document: WishlistDocument
 
     var body: some View {
-        ShareLink(item: message, subject: Text(WishlistDocument.title)) {
+        ShareLink(item: document.message, subject: Text(document.heading)) {
             Label("Share message", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
         }.buttonStyle(.borderedProminent)
     }
@@ -168,14 +166,14 @@ private struct WishlistMessageLink: View {
 
 private struct WishlistPreview: View {
     let document: WishlistDocument
-    let withCovers: Bool
+    let asPDF: Bool
     @State private var pdf: WishlistPDF?
 
     var body: some View {
         Group {
             if document.items.isEmpty {
                 ContentUnavailableView("No wishes to share", systemImage: "books.vertical")
-            } else if withCovers {
+            } else if asPDF {
                 if let pdf {
                     WishlistPDFView(data: pdf.data)
                 } else {
@@ -191,10 +189,10 @@ private struct WishlistPreview: View {
             }
         }
         .background(AppTheme.background)
-        .navigationTitle(withCovers ? "PDF preview" : "Message preview")
+        .navigationTitle(asPDF ? "PDF preview" : "Message preview")
         .task(id: document) {
             pdf = nil
-            guard withCovers, !document.items.isEmpty else { return }
+            guard asPDF, !document.items.isEmpty else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
             pdf = document.renderPDF()
@@ -202,10 +200,10 @@ private struct WishlistPreview: View {
         .safeAreaInset(edge: .bottom) {
             if !document.items.isEmpty {
                 Group {
-                    if !withCovers {
-                        WishlistMessageLink(message: document.message)
+                    if !asPDF {
+                        WishlistMessageLink(document: document)
                     } else if let pdf {
-                        ShareLink(item: pdf, preview: SharePreview(document.pdfTitle)) {
+                        ShareLink(item: pdf, preview: SharePreview(document.heading)) {
                             Label("Share PDF", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                         }.buttonStyle(.borderedProminent)
                     }
@@ -245,7 +243,7 @@ extension WishlistDocument {
         let data = UIGraphicsPDFRenderer(bounds: ReportPDFLayout.pageBounds).pdfData { context in
             let layout = ReportPDFLayout(context: context, title: Self.title)
             layout.beginPage()
-            layout.wishlistHeader(pdfTitle, count: items.count)
+            layout.wishlistHeader(heading, count: items.count)
             for (index, item) in items.enumerated() {
                 autoreleasepool { layout.book(item, number: index + 1) }
             }

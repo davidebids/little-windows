@@ -71,7 +71,7 @@ When you scan or submit an ISBN in the scanner, Little Windows checks both shelv
 
 Choosing a book for Story Time copies its title into that activity. Renaming or deleting a book leaves existing activity titles in place.
 
-Saved books, covers, locations, favorites, quantities, and notes follow the profile’s sync, backup, and deletion settings. People with access to a shared profile can see its books and wishlist. Sharing a wishlist separately sends a snapshot of the selected titles, authors, formats, languages, and ISBNs. The optional PDF also includes the profile’s display name and saved covers, including photos you chose. Recipients can keep or forward the snapshot. They get no profile access or future updates.
+Saved books, covers, locations, favorites, quantities, and notes follow the profile’s sync, backup, and deletion settings. People with access to a shared profile can see its books and wishlist. Sharing a wishlist separately sends the profile’s display name and a snapshot of the selected titles, authors, formats, languages, and ISBNs. The optional PDF also includes saved covers, including photos you chose. Recipients can keep or forward the snapshot. They get no profile access or future updates.
 
 ## Apple Maps and WeatherKit
 

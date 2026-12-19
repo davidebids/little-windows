@@ -126,8 +126,8 @@ final class BookLibraryTests: XCTestCase {
         XCTAssertTrue(value.matches("0-306-40615-2"))
         XCTAssertTrue(value.matches("study"))
         XCTAssertFalse(value.matches("ocean"))
-        let document = WishlistDocument(items: [.init(value)])
-        XCTAssertEqual(document.message, "📚 Book Wishlist · 1 book\n\n1. Café\nby Sample Author\nBoard book · French\nISBN 9780306406157")
+        let document = WishlistDocument(items: [.init(value)], profileName: "Sample Adult")
+        XCTAssertEqual(document.message, "📚 Sample Adult’s Book Wishlist · 1 book\n\n1. Café\nby Sample Author\nBoard book · French\nISBN 9780306406157")
         XCTAssertEqual(value.titleKey, BookRecord(profileID: value.profileID, title: "CAFE!").titleKey)
     }
 
@@ -138,13 +138,13 @@ final class BookLibraryTests: XCTestCase {
             WishlistDocument.Item(BookRecord(profileID: profile, title: "  Story  \n \(number) ", author: "  ",
                                               location: "Private location", notes: "Personal note", shelf: .wishlist))
         }
-        XCTAssertEqual(WishlistDocument(items: []).message, "")
-        let short = WishlistDocument(items: Array(items.prefix(2)))
+        XCTAssertEqual(WishlistDocument(items: [], profileName: "Sample Child").message, "")
+        let short = WishlistDocument(items: Array(items.prefix(2)), profileName: "  ")
         XCTAssertEqual(short.message, "📚 Book Wishlist · 2 books\n\n1. Story 1\n\n2. Story 2")
-        let wishlist = WishlistDocument(items: items, pdfProfileName: " Sample Child ")
-        XCTAssertFalse(wishlist.message.contains("Sample Child"))
-        XCTAssertEqual(wishlist.pdfTitle, "Sample Child’s Book Wishlist")
-        XCTAssertEqual(short.pdfTitle, "Book Wishlist")
+        let wishlist = WishlistDocument(items: items, profileName: " Sample Child ")
+        XCTAssertTrue(wishlist.message.hasPrefix("📚 Sample Child’s Book Wishlist · 6 books\n\n1. Story 1"))
+        XCTAssertEqual(wishlist.heading, "Sample Child’s Book Wishlist")
+        XCTAssertEqual(short.heading, "Book Wishlist")
         let file = wishlist.renderPDF()
         let document = try XCTUnwrap(PDFDocument(data: file.data))
         XCTAssertEqual(document.pageCount, 2)

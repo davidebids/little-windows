@@ -163,7 +163,7 @@ private struct BookLibraryContent: View {
         .toolbar {
             if shelf == .wishlist && all.contains(where: { $0.shelf == .wishlist }) {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Share wishlist", systemImage: "square.and.arrow.up") { panel = .share }
+                    Button("Share Wishlist", systemImage: "square.and.arrow.up") { panel = .share }
                 }
             }
             ToolbarItem(placement: .topBarTrailing) { addMenu }
