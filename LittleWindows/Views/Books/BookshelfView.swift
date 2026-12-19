@@ -20,7 +20,8 @@ struct BookshelfView: View {
                     ForEach(books[start..<min(start + columns, books.count)]) { book in
                         NavigationLink(value: CareNavigationRoute.book(profileID: book.profileID, bookID: book.id)) {
                             VStack(spacing: 20) {
-                                BookCover(book: sources[book.id]?.record ?? book, onShelf: true)
+                                BookCover(book: book, onShelf: true, source: sources[book.id])
+                                    .equatable()
                                     .frame(width: coverWidth, height: coverHeight)
                                 caption(book)
                             }
@@ -117,10 +118,10 @@ struct BookCover: View, Equatable {
     private let favorite: Bool
     private let quantity: Int
 
-    init(book: BookRecord, onShelf: Bool = false) {
+    init(book: BookRecord, onShelf: Bool = false, source: BookEntry? = nil) {
         id = book.id
         title = book.title
-        data = book.cover
+        data = source?.cover ?? book.cover
         self.onShelf = onShelf
         favorite = onShelf && book.favorite
         quantity = onShelf ? book.quantity : 1

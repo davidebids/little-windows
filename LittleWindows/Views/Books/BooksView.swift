@@ -5,6 +5,40 @@ import SwiftUI
 struct BooksView: View {
     let profile: CareProfile
     @Query private var entries: [BookEntry]
+
+    init(profile: CareProfile) {
+        self.profile = profile
+        let id = profile.id
+        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == id }, sort: \.createdAt, order: .reverse)
+    }
+
+    var body: some View {
+        // Only changes to the query or its records need a fresh library snapshot.
+        BookLibraryContent(profile: profile, library: BookLibrarySnapshot(entries))
+            .id(profile.id)
+    }
+}
+
+struct BookLibrarySnapshot {
+    let books: [BookRecord]
+    let sources: [UUID: BookEntry]
+    let counts: [BookShelf: Int]
+    let repeated: Set<String>
+
+    init(_ entries: [BookEntry]) {
+        books = entries.compactMap(\.summary)
+        sources = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        counts = books.reduce(into: [:]) { $0[$1.shelf, default: 0] += 1 }
+        var seen = Set<String>()
+        repeated = books.reduce(into: []) { duplicates, book in
+            if !book.isbn.isEmpty && !seen.insert(book.isbn).inserted { duplicates.insert(book.isbn) }
+        }
+    }
+}
+
+private struct BookLibraryContent: View {
+    let profile: CareProfile
+    let library: BookLibrarySnapshot
     @ObservedObject private var profiles = ProfileService.shared
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -15,6 +49,7 @@ struct BooksView: View {
     @State private var language = ""
     @State private var pendingCount = 0
     @State private var organizing: Selection?
+    @State private var filtering = false
     @State private var showingAdd = false
     @State private var nextPanel: Panel?
     @FocusState private var searchFocused: Bool
@@ -34,31 +69,22 @@ struct BooksView: View {
         var id: String { rawValue }
     }
 
-    init(profile: CareProfile) {
-        self.profile = profile
-        let id = profile.id
-        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == id }, sort: \.createdAt, order: .reverse)
-    }
-
-    private var library: [BookRecord] { entries.compactMap(\.summary) }
-
     var body: some View {
-        let all = library
-        let sources = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let all = library.books
+        let sources = library.sources
+        let repeated = library.repeated
         let matches = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? all : all.filter { $0.matches(query) }
         let books = filtered(matches)
         let otherShelf: BookShelf = shelf == .owned ? .wishlist : .owned
         let otherMatches = matches.filter { $0.shelf == otherShelf }.count
-        let repeated = Set(Dictionary(grouping: all.filter { !$0.isbn.isEmpty }, by: \.isbn)
-            .filter { $0.value.count > 1 }.keys)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if !searchFocused && query.isEmpty { header }
                 search
                 Picker("Shelf", selection: $shelf) {
                     ForEach(BookShelf.allCases, id: \.self) { section in
-                        Text("\(section.label) (\(all.filter { $0.shelf == section }.count))").tag(section)
+                        Text("\(section.label) (\(library.counts[section, default: 0]))").tag(section)
                     }
                 }.pickerStyle(.segmented)
                 if !repeated.isEmpty {
@@ -69,11 +95,15 @@ struct BooksView: View {
                             .font(.subheadline)
                     }
                 }
-                controls(all: all, displayed: books)
-                if hasFilters {
-                    Button("Clear filters · " + [location, format, language, favorites ? "Favorites" : ""]
-                        .filter { !$0.isEmpty }.joined(separator: " · ")) { clearFilters() }
-                        .font(.footnote)
+                controls(displayed: books)
+                if hasFilters || !query.isEmpty {
+                    HStack {
+                        AppSectionHeader(title: BookLibraryText.count(books.count))
+                        Spacer()
+                        if hasFilters {
+                            Button("Clear filters", action: clearFilters).font(.subheadline)
+                        }
+                    }
                 }
                 if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && otherMatches > 0 {
                     Button {
@@ -98,7 +128,7 @@ struct BooksView: View {
                         ForEach(books) { book in
                             NavigationLink(value: CareNavigationRoute.book(profileID: profile.id, bookID: book.id)) {
                                 HStack {
-                                    BookTile(book: sources[book.id]?.record ?? book, repeated: repeated.contains(book.isbn))
+                                    BookTile(book: book, source: sources[book.id], repeated: repeated.contains(book.isbn))
                                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                                 }.padding(12).appSurface(cornerRadius: 16)
                             }.buttonStyle(.plain)
@@ -130,14 +160,20 @@ struct BooksView: View {
             guard current != profile.id else { return }
             nextPanel = nil
             showingAdd = false
+            filtering = false
             organizing = nil
             panel = nil
             dismiss()
         }
         .onAppear { refreshPending() }
         .onChange(of: shelf) { clearFilters(); refreshPending() }
+        .sheet(isPresented: $filtering) {
+            filterSheet
+        }
         .sheet(item: $organizing) { selection in
-            NavigationStack { BookOrganizer(profileID: profile.id, books: selection.books, shelf: selection.shelf) }
+            NavigationStack {
+                BookOrganizer(profileID: profile.id, books: selection.books, shelf: selection.shelf, sources: sources)
+            }
         }
         .sheet(item: $panel, onDismiss: refreshPending) { selection in
             NavigationStack {
@@ -241,41 +277,83 @@ struct BooksView: View {
         pendingCount = (try? BookScanStore(profileID: profile.id, shelf: shelf).codes().count) ?? 0
     }
 
-    private func controls(all: [BookRecord], displayed: [BookRecord]) -> some View {
-        let items = all.filter { $0.shelf == shelf }
-        return HStack {
-            AppSectionHeader(title: BookLibraryText.count(displayed.count))
-            Spacer()
-            Button { favorites.toggle() } label: {
-                Label("Favorites", systemImage: favorites ? "heart.fill" : "heart")
-                    .labelStyle(.iconOnly).foregroundStyle(favorites ? Color.pink : Color.secondary).frame(width: 36, height: 40).contentShape(Rectangle())
-            }.accessibilityValue(favorites ? "On" : "Off")
-            Menu {
-                Picker("Sort", selection: $order) {
-                    ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                Toggle("List view", isOn: $listLayout)
-                if shelf == .owned { filterMenu("Location", items.map(\.location), $location) }
-                filterMenu("Format", items.map(\.format), $format)
-                filterMenu("Language", items.map(\.language), $language)
-            } label: {
-                Label("Sort and filter", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly).frame(width: 36, height: 40).contentShape(Rectangle())
+    private func controls(displayed: [BookRecord]) -> some View {
+        let stacked = textSize >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+        let filteringShelf = !location.isEmpty || !format.isEmpty || !language.isEmpty
+        return layout {
+            shelfAction("Favorites", icon: favorites ? "heart.fill" : "heart", tint: .pink, active: favorites) {
+                favorites.toggle()
             }
-            Button("Organize") {
+            .accessibilityValue(favorites ? "On" : "Off")
+            shelfAction("Filter", icon: "slider.horizontal.3", tint: AppTheme.accent, active: filteringShelf) {
+                filtering = true
+            }
+            .accessibilityLabel("Sort and filter")
+            .accessibilityValue([location, format, language].filter { !$0.isEmpty }.joined(separator: ", "))
+            shelfAction("Organize", icon: "checklist", tint: .teal) {
                 organizing = Selection(books: displayed, shelf: shelf)
-            }.font(.subheadline.weight(.semibold)).disabled(displayed.isEmpty)
-        }.controlSize(.regular)
+            }
+            .disabled(displayed.isEmpty)
+            .opacity(displayed.isEmpty ? 0.5 : 1)
+        }
     }
 
-    @ViewBuilder private func filterMenu(_ title: String, _ fields: [String], _ binding: Binding<String>) -> some View {
-        let options = Set(fields.filter { !$0.isEmpty }).sorted()
-        if !options.isEmpty {
-            Menu(title) {
-                Picker(title, selection: binding) {
-                    Text("All").tag("")
-                    ForEach(options, id: \.self) { Text($0).tag($0) }
-                }
+    private func shelfAction(_ title: String, icon: String, tint: Color, active: Bool = false,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(tint)
+                Text(title).foregroundStyle(.primary)
             }
+            .font(.subheadline.weight(.semibold))
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(active ? tint.opacity(0.13) : AppTheme.surface, in: Capsule())
+            .overlay { Capsule().strokeBorder(active ? tint.opacity(0.5) : AppTheme.line, lineWidth: 1) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var filterSheet: some View {
+        let items = library.books.filter { $0.shelf == shelf }
+        return NavigationStack {
+            List {
+                Section {
+                    Picker("Sort by", selection: $order) {
+                        ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: { AppSectionHeader(title: "Sort by") }
+                Section {
+                    Toggle("List view", isOn: $listLayout)
+                    if shelf == .owned { filterRow("Location", items.map(\.location), $location) }
+                    filterRow("Format", items.map(\.format), $format)
+                    filterRow("Language", items.map(\.language), $language)
+                } header: { AppSectionHeader(title: shelf.label) }
+                if hasFilters { Button("Clear filters", action: clearFilters) }
+            }
+            .bookListStyle()
+            .navigationTitle("Sort and filter")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { filtering = false } }
+            }
+        }
+        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.height(520), .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private func filterRow(_ title: String, _ fields: [String], _ binding: Binding<String>) -> some View {
+        let options = Set(fields.filter { !$0.isEmpty }).sorted()
+        if !options.isEmpty || !binding.wrappedValue.isEmpty {
+            Picker(title, selection: binding) {
+                Text("All").tag("")
+                ForEach(options, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.navigationLink)
         }
     }
 
@@ -366,11 +444,12 @@ private struct BookShelfStatus: View {
 
 struct BookTile: View {
     let book: BookRecord
+    var source: BookEntry? = nil
     var repeated = false
     var showsShelfStatus = false
     var body: some View {
         HStack(spacing: 12) {
-            BookCover(book: book).frame(width: showsShelfStatus ? 68 : 48)
+            BookCover(book: book, source: source).equatable().frame(width: showsShelfStatus ? 68 : 48)
             VStack(alignment: .leading, spacing: 3) {
                 if showsShelfStatus { BookShelfStatus(shelf: book.shelf).padding(.bottom, 3) }
                 Text(book.title).font(.subheadline.weight(.semibold))
@@ -572,11 +651,20 @@ struct BookEditorIndex {
         }
     }
 
+    func hasISBN(_ code: String?, excluding id: UUID, profileID: UUID) -> Bool {
+        guard let code else { return false }
+        return byISBN[code]?.contains { $0.id != id && $0.profileID == profileID } == true
+    }
+
     func matches(_ draft: BookRecord, isbn: String?) -> [BookEntry] {
+        matches(titleKey: draft.titleKey, isbn: isbn, excluding: draft.id, profileID: draft.profileID)
+    }
+
+    func matches(titleKey: String, isbn: String?, excluding id: UUID, profileID: UUID) -> [BookEntry] {
         let exact = isbn.flatMap { byISBN[$0] } ?? []
-        let titles = byTitle[draft.titleKey] ?? []
+        let titles = byTitle[titleKey] ?? []
         let candidates = exact + titles.filter { $0.isbn != isbn }
-        return candidates.filter { $0.id != draft.id && $0.profileID == draft.profileID }
+        return candidates.filter { $0.id != id && $0.profileID == profileID }
     }
 }
 
@@ -602,18 +690,117 @@ struct BookEditor: View {
     }
 }
 
+// Keep each editable field independently observable. A full record is only
+// needed to save, merge, or link a candidate, never to lay out the form.
+@Observable
+final class BookEditorDraft {
+    private let original: BookRecord
+    var title: String {
+        didSet {
+            let empty = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if needsTitle != empty { needsTitle = empty }
+        }
+    }
+    var author: String {
+        didSet { if needsAuthor != author.isEmpty { needsAuthor = author.isEmpty } }
+    }
+    var isbn: String {
+        didSet {
+            let normalized = BookISBN.normalized(isbn)
+            if code != normalized { code = normalized }
+            let empty = isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if canScan != empty { canScan = empty }
+        }
+    }
+    var series: String
+    var format: String
+    var language: String
+    var location: String
+    var notes: String
+    var favorite: Bool
+    var quantity: Int
+    var shelf: BookShelf
+    var cover: Data?
+    private(set) var needsTitle: Bool
+    private(set) var needsAuthor: Bool
+    private(set) var canScan: Bool
+    private(set) var code: String?
+
+    init(_ book: BookRecord) {
+        original = book
+        title = book.title
+        author = book.author
+        isbn = book.isbn
+        series = book.series
+        format = book.format
+        language = book.language
+        location = book.location
+        notes = book.notes
+        favorite = book.favorite
+        quantity = book.quantity
+        shelf = book.shelf
+        cover = book.cover
+        needsTitle = book.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        needsAuthor = book.author.isEmpty
+        canScan = book.isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        code = BookISBN.normalized(book.isbn)
+    }
+
+    var initialTitle: String { original.title }
+    var id: UUID { original.id }
+    var profileID: UUID { original.profileID }
+
+    var record: BookRecord {
+        var value = original
+        value.title = title
+        value.author = author
+        value.isbn = isbn
+        value.series = series
+        value.format = format
+        value.language = language
+        value.location = location
+        value.notes = notes
+        value.favorite = favorite
+        value.quantity = quantity
+        value.shelf = shelf
+        value.cover = cover
+        return value
+    }
+}
+
+private struct BookEditorCover: View {
+    let draft: BookEditorDraft
+    @State private var previewTitle: String
+
+    init(draft: BookEditorDraft) {
+        self.draft = draft
+        _previewTitle = State(initialValue: draft.initialTitle)
+    }
+
+    var body: some View {
+        let title = draft.cover == nil ? draft.title : ""
+        BookCover(book: BookRecord(id: draft.id, profileID: draft.profileID, title: previewTitle, cover: draft.cover))
+            .equatable()
+            .frame(width: 76)
+            .task(id: title) {
+                guard title != previewTitle else { return }
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                previewTitle = title
+            }
+    }
+}
+
 private struct BookEditorForm: View {
     let index: BookEditorIndex
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: BookRecord
+    @State private var draft: BookEditorDraft
     @State private var error: String?
     @State private var photo: PhotosPickerItem?
     @State private var loadingPhoto = false
     @State private var original: BookRecord?
     @State private var confirmEdition = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var labelWidth: CGFloat = 82
     @State private var lookupISBN: String?
     @State private var resolvedISBN: String?
     private var fetchingDetails: Bool { lookupISBN != nil }
@@ -638,43 +825,40 @@ private struct BookEditorForm: View {
         _original = State(initialValue: existing ? value : nil)
         _resolvedISBN = State(initialValue: fromCatalog ? BookISBN.normalized(value.isbn) : nil)
         self.saved = saved
-        _draft = State(initialValue: value)
+        _draft = State(initialValue: BookEditorDraft(value))
     }
 
     private var needsCatalogDetails: Bool {
-        draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-        draft.author.isEmpty || draft.cover == nil
+        draft.needsTitle || draft.needsAuthor || draft.cover == nil
     }
 
     var body: some View {
-        let code = BookISBN.normalized(draft.isbn)
-        let candidates = index.matches(draft, isbn: code)
-        let matches = candidates.compactMap(\.summary)
-        let exactMatch = matches.contains { !$0.isbn.isEmpty && $0.isbn == code }
-        let blocked = loadingPhoto || fetchingDetails || (exactMatch && original?.isbn != code)
-            || draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        @Bindable var fields = draft
+        let code = draft.code
+        let exactMatch = index.hasISBN(code, excluding: draft.id, profileID: draft.profileID)
+        let blocked = loadingPhoto || fetchingDetails || (exactMatch && original?.isbn != code) || draft.needsTitle
         Form {
             if let original, original.shelf == .wishlist, draft.shelf == .owned {
                 Text("Saving moves this wish to Owned and keeps its history.").font(.callout)
             }
             Section {
-                Picker("Shelf", selection: $draft.shelf) {
+                Picker("Shelf", selection: $fields.shelf) {
                     ForEach(BookShelf.allCases, id: \.self) { Text($0.label).tag($0) }
                 }.pickerStyle(.segmented)
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                     : AnyLayout(HStackLayout(spacing: 14))
                 layout {
-                    BookCover(book: draft).equatable().frame(width: 76)
+                    BookEditorCover(draft: draft)
                     coverActions.frame(maxWidth: .infinity, alignment: .leading)
                     BookFavoriteButton(favorite: draft.favorite) { draft.favorite.toggle() }
                 }.padding(.vertical, 5)
             }
             Section {
-                field("Title", prompt: "Required", text: $draft.title)
-                field("Author", text: $draft.author)
-                field("ISBN", prompt: "ISBN-10 or ISBN-13", text: $draft.isbn).keyboardType(.asciiCapable).autocorrectionDisabled()
-                if draft.isbn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                field("Title", prompt: "Required", text: \.title)
+                field("Author", text: \.author)
+                field("ISBN", prompt: "ISBN-10 or ISBN-13", text: \.isbn).keyboardType(.asciiCapable).autocorrectionDisabled()
+                if draft.canScan {
                     Button { scanningISBN = true } label: {
                         BookActionLabel(title: "Scan ISBN", icon: "barcode.viewfinder", tint: .teal)
                     }
@@ -694,48 +878,21 @@ private struct BookEditorForm: View {
                     Text("Sends this ISBN to Open Library. Existing details and covers are kept.")
                 }
             }
-            if !matches.isEmpty {
-                Section("Already on a shelf") {
-                    if exactMatch && original?.isbn != code {
-                        Text("This ISBN is already saved. Open the matching book or change the ISBN.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    ForEach(matches) { match in
-                        NavigationLink {
-                            BookDetails(bookID: match.id, profileID: match.profileID)
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(match.title).font(.headline)
-                                Text([match.shelf.label, match.format, match.language, match.isbn]
-                                    .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
-                            }
-                        }
-                        if original == nil, match.linking(draft) != nil {
-                            Button(match.shelf == .wishlist && draft.shelf == .owned
-                                   ? "Use this wish and mark owned" : "Update this saved book") {
-                                guard let current = candidates.first(where: { $0.id == match.id })?.record,
-                                      let linked = current.linking(draft) else {
-                                    error = BookError.changed.errorDescription
-                                    return
-                                }
-                                original = current
-                                draft = linked
-                            }.disabled(loadingPhoto || fetchingDetails)
-                        }
-                    }
-                    Text("For another copy of the same edition, open the saved book and adjust its quantity.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+            BookEditorMatches(index: index, draft: draft, original: original, busy: loadingPhoto || fetchingDetails) { current, linked in
+                original = current
+                self.draft = BookEditorDraft(linked)
+            } onConflict: {
+                error = BookError.changed.errorDescription
             }
             Section {
-                field("Series", text: $draft.series)
+                field("Series", text: \.series)
                 formatPicker
-                field("Language", text: $draft.language)
+                field("Language", text: \.language)
                 if draft.shelf == .owned {
-                    editorRow("Copies") { BookCopyCount(count: $draft.quantity) }
-                    field("Location", prompt: "Room or shelf", text: $draft.location)
+                    BookEditorRow(label: "Copies") { BookCopyCount(count: $fields.quantity) }
+                    field("Location", prompt: "Room or shelf", text: \.location)
                 }
-                field("Notes", text: $draft.notes)
+                field("Notes", text: \.notes)
             } header: {
                 AppSectionHeader(title: "Details")
             } footer: {
@@ -749,7 +906,7 @@ private struct BookEditorForm: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    if original == nil && !matches.isEmpty { confirmEdition = true }
+                    if original == nil && !index.matches(draft.record, isbn: draft.code).isEmpty { confirmEdition = true }
                     else { save() }
                 }.disabled(blocked)
             }
@@ -788,7 +945,9 @@ private struct BookEditorForm: View {
                 }
                 let edition = await hit.draft(profileID: draft.profileID, shelf: draft.shelf)
                 guard !Task.isCancelled, BookISBN.normalized(draft.isbn) == code else { return }
-                draft.fillDetails(from: edition)
+                var value = draft.record
+                value.fillDetails(from: edition)
+                self.draft = BookEditorDraft(value)
                 resolvedISBN = code
             } catch {
                 if !Task.isCancelled { lookupMessage = "Lookup unavailable. Try again later or enter details manually." }
@@ -870,7 +1029,7 @@ private struct BookEditorForm: View {
     @ViewBuilder private var formatPicker: some View {
         let value = usesCustomFormat ? "Other" : (draft.format.isEmpty ? "Not specified" : draft.format)
         Button { showingFormats = true } label: {
-            editorRow("Format") {
+            BookEditorRow(label: "Format") {
                 HStack {
                     Text(value).foregroundStyle(AppTheme.accent)
                     Spacer()
@@ -883,36 +1042,17 @@ private struct BookEditorForm: View {
         .accessibilityLabel("Format")
         .accessibilityValue(value)
         if usesCustomFormat {
-            field("Other", prompt: "Book format", text: $draft.format)
+            field("Other", prompt: "Book format", text: \.format)
         }
     }
 
-    private func editorRow<Content: View>(_ label: String, alignment: VerticalAlignment = .center,
-                                                 @ViewBuilder content: () -> Content) -> some View {
-        let stacked = typeSize.isAccessibilitySize
-        let layout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: alignment, spacing: 12))
-        return layout {
-            Text(label).fontWeight(.medium)
-                .frame(width: stacked ? nil : labelWidth, alignment: .leading)
-            content().frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .font(.subheadline)
-        .padding(.vertical, 4)
-    }
-
-    private func field(_ label: String, prompt: String = "Optional", text: Binding<String>) -> some View {
-        // Multiline TextField reports a different baseline for its placeholder.
-        editorRow(label, alignment: text.wrappedValue.isEmpty ? .center : .firstTextBaseline) {
-            TextField(label, text: text, prompt: Text(prompt), axis: .vertical)
-                .multilineTextAlignment(.leading)
-                .accessibilityLabel(label)
-        }
+    private func field(_ label: String, prompt: String = "Optional",
+                       text: ReferenceWritableKeyPath<BookEditorDraft, String>) -> some View {
+        BookEditorField(label: label, prompt: prompt, draft: draft, field: text)
     }
 
     private func save() {
-        var value = draft
+        var value = draft.record
         value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
         value.isbn = value.isbn.trimmingCharacters(in: .whitespacesAndNewlines)
         if !value.isbn.isEmpty {
@@ -931,6 +1071,92 @@ private struct BookEditorForm: View {
             dismiss()
             saved?()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct BookEditorMatches: View {
+    let index: BookEditorIndex
+    let draft: BookEditorDraft
+    let original: BookRecord?
+    let busy: Bool
+    let link: (BookRecord, BookRecord) -> Void
+    let onConflict: () -> Void
+
+    var body: some View {
+        let code = draft.code
+        let candidates = index.matches(titleKey: BookRecord.titleKey(for: draft.title), isbn: code,
+                                       excluding: draft.id, profileID: draft.profileID)
+        let matches = candidates.compactMap(\.summary)
+        let exactMatch = matches.contains { $0.isbn == code }
+        if !matches.isEmpty {
+            Section("Already on a shelf") {
+                if exactMatch && original?.isbn != code {
+                    Text("This ISBN is already saved. Open the matching book or change the ISBN.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(matches) { match in
+                    NavigationLink {
+                        BookDetails(bookID: match.id, profileID: match.profileID)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(match.title).font(.headline)
+                            Text([match.shelf.label, match.format, match.language, match.isbn]
+                                .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
+                        }
+                    }
+                    if original == nil, match.linking(draft.record) != nil {
+                        Button(match.shelf == .wishlist && draft.shelf == .owned
+                               ? "Use this wish and mark owned" : "Update this saved book") {
+                            guard let current = candidates.first(where: { $0.id == match.id })?.record,
+                                  let linked = current.linking(draft.record) else {
+                                onConflict()
+                                return
+                            }
+                            link(current, linked)
+                        }.disabled(busy)
+                    }
+                }
+                Text("For another copy of the same edition, open the saved book and adjust its quantity.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct BookEditorField: View {
+    let label: String
+    let prompt: String
+    @Bindable var draft: BookEditorDraft
+    let field: ReferenceWritableKeyPath<BookEditorDraft, String>
+
+    var body: some View {
+        // A multiline field reports a different baseline for its placeholder.
+        BookEditorRow(label: label, alignment: draft[keyPath: field].isEmpty ? .center : .firstTextBaseline) {
+            TextField(label, text: $draft[dynamicMember: field], prompt: Text(prompt), axis: .vertical)
+                .accessibilityLabel(label)
+        }
+    }
+}
+
+private struct BookEditorRow<Content: View>: View {
+    let label: String
+    var alignment: VerticalAlignment = .center
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var labelWidth: CGFloat = 82
+
+    var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: 12))
+        layout {
+            Text(label).fontWeight(.medium)
+                .frame(width: stacked ? nil : labelWidth, alignment: .leading)
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.subheadline)
+        .padding(.vertical, 4)
     }
 }
 

@@ -20,18 +20,10 @@ struct BookOrganizer: View {
     let profileID: UUID
     let books: [BookRecord]
     let shelf: BookShelf
+    let sources: [UUID: BookEntry]
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query private var entries: [BookEntry]
     @State private var selected = Set<UUID>()
-
-    init(profileID: UUID, books: [BookRecord], shelf: BookShelf) {
-        self.profileID = profileID
-        self.books = books
-        self.shelf = shelf
-        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == profileID })
-    }
-
     @State private var location = ""
     @State private var error: String?
     @State private var confirm = false
@@ -50,7 +42,6 @@ struct BookOrganizer: View {
     }
 
     var body: some View {
-        let sources = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         List {
             Section {
                 Picker(selection: $action) {
@@ -76,7 +67,7 @@ struct BookOrganizer: View {
                         HStack(spacing: 12) {
                             Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(selected.contains(book.id) ? AppTheme.accent : Color.secondary)
-                            BookTile(book: sources[book.id]?.record ?? book)
+                            BookTile(book: book, source: sources[book.id])
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

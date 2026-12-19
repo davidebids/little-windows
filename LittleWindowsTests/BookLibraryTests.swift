@@ -1,9 +1,79 @@
 import Foundation
+import Observation
 import SwiftData
 import XCTest
 @testable import LittleWindows
 
 final class BookLibraryTests: XCTestCase {
+    func testTypingWithinFieldsDoesNotInvalidateUnchangedEditorControls() {
+        let draft = BookEditorDraft(BookRecord(profileID: UUID(), title: "A", author: "B", isbn: "9"))
+        withObservationTracking {
+            _ = (draft.needsTitle, draft.needsAuthor, draft.canScan, draft.code, draft.shelf, draft.favorite)
+        } onChange: {
+            XCTFail("Text edits with the same validation state should only update individual fields.")
+        }
+        draft.title += " story"
+        draft.author += "ooks"
+        draft.isbn += "78030"
+        draft.location = "Shelf"
+        draft.notes = "New note"
+    }
+
+    func testDraftKeepsEditsWhenCatalogResultsArriveAndPreservesIdentity() {
+        let profile = UUID()
+        let original = BookRecord(profileID: profile, title: "Original", favorite: true)
+        let draft = BookEditorDraft(original)
+        XCTAssertEqual(draft.record, original)
+        draft.title = "  "
+        XCTAssertTrue(draft.needsTitle)
+        draft.title = "New title"
+        draft.author = "Sample Press"
+        draft.isbn = "0-306-40615-2"
+        draft.series = "Bedtime"
+        draft.format = "Board book"
+        draft.language = "English"
+        draft.location = "Top shelf"
+        draft.quantity = 3
+        draft.favorite = false
+        draft.notes = "First edition"
+        XCTAssertFalse(draft.needsTitle)
+        XCTAssertFalse(draft.needsAuthor)
+        XCTAssertFalse(draft.canScan)
+        XCTAssertEqual(draft.code, "9780306406157")
+        var merged = draft.record
+        merged.fillDetails(from: BookRecord(profileID: profile, title: "Catalog", author: "Publisher",
+                                            isbn: "9780306406157", cover: Data([1])))
+        let updated = BookEditorDraft(merged)
+        let expected = BookRecord(id: original.id, profileID: profile, title: "New title", author: "Sample Press",
+                                  isbn: "9780306406157", series: "Bedtime", format: "Board book", language: "English",
+                                  location: "Top shelf", notes: "First edition", quantity: 3, cover: Data([1]),
+                                  createdAt: original.createdAt, updatedAt: original.updatedAt)
+        XCTAssertEqual(updated.record, expected)
+        updated.isbn = "  "
+        XCTAssertNil(updated.code)
+        XCTAssertTrue(updated.canScan)
+        updated.shelf = .wishlist
+        XCTAssertEqual(updated.record.shelf, .wishlist)
+    }
+
+    @MainActor
+    func testShelfSnapshotCountsBothShelvesAndReflectsEdits() {
+        let profile = UUID()
+        let stored = BookEntry(BookRecord(profileID: profile, title: "First", isbn: "9780306406157", cover: Data([1])))
+        let wish = BookEntry(BookRecord(profileID: profile, title: "Second", isbn: stored.isbn, shelf: .wishlist))
+        let before = BookLibrarySnapshot([stored, wish])
+        XCTAssertEqual(before.counts, [.owned: 1, .wishlist: 1])
+        XCTAssertEqual(before.repeated, [stored.isbn])
+        XCTAssertNil(before.books.first?.cover)
+        XCTAssertEqual(before.sources[stored.id]?.cover, Data([1]))
+        wish.isbn = ""
+        wish.shelfRaw = BookShelf.owned.rawValue
+        let after = BookLibrarySnapshot([stored, wish])
+        XCTAssertTrue(after.repeated.isEmpty)
+        XCTAssertEqual(after.counts, [.owned: 2])
+        XCTAssertEqual(before.books.last?.shelf, .wishlist)
+    }
+
     func testExportLabelsCountBookEntriesAndOnlyIncludedShelves() {
         let profile = UUID()
         let owned = BookRecord(profileID: profile, title: "Sample book", quantity: 3)
@@ -26,6 +96,9 @@ final class BookLibraryTests: XCTestCase {
         let wish = BookEntry(BookRecord(profileID: id, title: "CAFE", shelf: .wishlist))
         let unrelated = BookEntry(BookRecord(profileID: UUID(), title: draft.title, isbn: draft.isbn))
         let index = BookEditorIndex([wish, exact, both, BookEntry(draft), unrelated])
+        XCTAssertTrue(index.hasISBN(draft.isbn, excluding: draft.id, profileID: id))
+        XCTAssertFalse(index.hasISBN(nil, excluding: draft.id, profileID: id))
+        XCTAssertFalse(BookEditorIndex([BookEntry(draft), unrelated]).hasISBN(draft.isbn, excluding: draft.id, profileID: id))
         XCTAssertEqual(index.matches(draft, isbn: draft.isbn).map(\.id), [exact.id, both.id, wish.id])
         XCTAssertEqual(index.matches(draft, isbn: nil).map(\.id), [wish.id, both.id])
         XCTAssertTrue(index.matches(BookRecord(profileID: id), isbn: nil).isEmpty)
