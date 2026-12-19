@@ -102,25 +102,39 @@ struct WishlistShare: View {
                         Text("Message").tag(false)
                         Text("PDF").tag(true)
                     }.pickerStyle(.segmented)
-                    if asPDF {
-                        Button { previewing = true } label: {
-                            Label("Preview PDF", systemImage: "doc.richtext").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        HStack {
-                            Button("Preview") { previewing = true }.buttonStyle(.bordered)
-                            WishlistMessageLink(document: document(chosen))
+                    Group {
+                        if asPDF {
+                            previewButton
+                        } else {
+                            let share = WishlistMessageLink(document: document(chosen))
+                            ViewThatFits(in: .horizontal) {
+                                HStack {
+                                    previewButton.fixedSize(horizontal: true, vertical: false)
+                                    share
+                                }
+                                VStack {
+                                    previewButton
+                                    share
+                                }
+                            }
                         }
                     }
+                    .disabled(chosen.isEmpty)
                 }
-                .disabled(chosen.isEmpty)
                 .controlSize(.large).padding().background(.bar)
             }
         }
         .navigationDestination(isPresented: $previewing) {
             WishlistPreview(document: document(chosen), asPDF: asPDF)
         }
+    }
+
+    private var previewButton: some View {
+        Button { previewing = true } label: {
+            Label(asPDF ? "Preview PDF" : "Preview", systemImage: asPDF ? "doc.richtext" : "eye")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
     }
 
     private func document(_ chosen: [BookEntry]) -> WishlistDocument {
