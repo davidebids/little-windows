@@ -2030,6 +2030,49 @@ final class UserVisibleFlowUITests: XCTestCase {
         add(attachment)
     }
 
+    #if targetEnvironment(simulator)
+    func testManualBookTakesFirstKeystrokeAndFilterKeepsListChoice() {
+        continueAfterFailure = false
+        launch(startURL: "littlewindows://debug/reset-empty")
+        launch(startURL: "littlewindows://debug/seed-smoke")
+        app.tabBars.buttons["Care"].tap()
+        let books = app.buttons["care.books"]
+        XCTAssertTrue(books.waitForExistence(timeout: 5))
+        books.tap()
+
+        let manual = app.buttons["Manual"].firstMatch
+        XCTAssertTrue(manual.waitForExistence(timeout: 5))
+        manual.tap()
+        XCTAssertTrue(app.navigationBars["Add book"].waitForExistence(timeout: 4))
+        // An extra tap on Title would mask a cold-focus regression.
+        let title = "Under the Willow Tree"
+        app.typeText(title)
+        app.navigationBars["Add book"].buttons["Save"].tap()
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+
+        let filter = app.buttons["Sort and filter"].firstMatch
+        let toggle = app.switches["List view"].firstMatch
+        filter.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        let original = toggle.value as? String
+        XCTAssertNotNil(original)
+        let control = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5))
+        control.tap()
+        XCTAssertNotEqual(toggle.value as? String, original)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 4))
+
+        filter.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        XCTAssertNotEqual(toggle.value as? String, original)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, original)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 4))
+    }
+    #endif
+
     func testMedicationInstructionsFocusAndTypingIsResponsive() {
         continueAfterFailure = false
 

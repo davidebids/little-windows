@@ -64,12 +64,14 @@ final class BookLibraryTests: XCTestCase {
         let before = BookLibrarySnapshot([stored, wish])
         XCTAssertEqual(before.counts, [.owned: 1, .wishlist: 1])
         XCTAssertEqual(before.repeated, [stored.isbn])
+        XCTAssertTrue(before.editorIndex.hasISBN(stored.isbn, excluding: stored.id, profileID: profile))
         XCTAssertNil(before.books.first?.cover)
         XCTAssertEqual(before.sources[stored.id]?.cover, Data([1]))
         wish.isbn = ""
         wish.shelfRaw = BookShelf.owned.rawValue
         let after = BookLibrarySnapshot([stored, wish])
         XCTAssertTrue(after.repeated.isEmpty)
+        XCTAssertFalse(after.editorIndex.hasISBN(stored.isbn, excluding: stored.id, profileID: profile))
         XCTAssertEqual(after.counts, [.owned: 2])
         XCTAssertEqual(before.books.last?.shelf, .wishlist)
     }
