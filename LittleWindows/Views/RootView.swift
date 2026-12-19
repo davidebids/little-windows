@@ -84,6 +84,21 @@ struct AppSectionHeader: View {
     }
 }
 
+struct PhotoActionIcon: View {
+    let systemImage: String
+    let tint: Color
+    var size: CGFloat = 54
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(tint.opacity(0.12), in: Circle())
+            .contentShape(Circle())
+    }
+}
+
 struct AdaptiveLabeledContentStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         ViewThatFits(in: .horizontal) {
