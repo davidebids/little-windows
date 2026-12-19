@@ -57,6 +57,7 @@ enum PersistenceService {
             MedicationRefillTask.self,
             MedicationDoseRecord.self,
             MedicationSupplyLog.self,
+            BookEntry.self,
             DoctorAppointment.self,
             AppointmentFollowUp.self,
             HouseholdAttentionAcknowledgement.self,

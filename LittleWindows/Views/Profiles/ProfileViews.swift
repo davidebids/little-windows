@@ -429,7 +429,7 @@ struct ProfileEditorView: View {
                                     matching: .images,
                                     photoLibrary: .shared()
                                 ) {
-                                    ProfilePhotoActionIcon(
+                                    PhotoActionIcon(
                                         systemImage: "photo",
                                         tint: .accentColor
                                     )
@@ -443,7 +443,7 @@ struct ProfileEditorView: View {
                                     profilePhotoDraft = nil
                                     removesProfilePhoto = true
                                 } label: {
-                                    ProfilePhotoActionIcon(
+                                    PhotoActionIcon(
                                         systemImage: "trash",
                                         tint: .red
                                     )
@@ -791,20 +791,6 @@ private struct ProfilePhotoPreview: View {
             .compactMap(\.first)
         let value = String(parts).uppercased()
         return value.isEmpty ? "?" : value
-    }
-}
-
-private struct ProfilePhotoActionIcon: View {
-    let systemImage: String
-    let tint: Color
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(tint)
-            .frame(width: 54, height: 54)
-            .background(tint.opacity(0.12), in: Circle())
-            .contentShape(Circle())
     }
 }
 

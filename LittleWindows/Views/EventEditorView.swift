@@ -206,6 +206,7 @@ struct EventEditorView: View {
     @State private var medicineUnit: MedicineUnit
     @State private var reason: String
     @State private var activityType: ActivityType
+    @State private var bookTitle: String
     @State private var heightFeet: Int
     @State private var heightInches: Double
     @State private var weightPounds: Int
@@ -375,6 +376,7 @@ struct EventEditorView: View {
         _medicineUnit = State(initialValue: event?.medicineUnit ?? .milliliters)
         _reason = State(initialValue: event?.reason ?? "")
         _activityType = State(initialValue: event?.activityType ?? .custom)
+        _bookTitle = State(initialValue: event?.bookTitle ?? "")
         let lengthParts = event?.canonicalLengthCentimeters.map(
             GrowthUnitConversion.centimetersToFeetAndInches
         )
@@ -792,7 +794,8 @@ struct EventEditorView: View {
             .onChange(of: activeProfileType) {
                 normalizeActivityType()
             }
-            .onChange(of: activeProfileID) {
+            .onChange(of: activeProfileID) { previous, current in
+                if previous != nil && previous != current { bookTitle = "" }
                 refreshRecentMedicineNamesIfNeeded()
             }
     }
@@ -1249,6 +1252,13 @@ struct EventEditorView: View {
                 Picker("Activity", selection: $activityType) {
                     ForEach(availableActivityTypes) {
                         Label($0.displayName, systemImage: $0.systemImage).tag($0)
+                    }
+                }
+                if activityType == .storyTime, activeProfileType == .child {
+                    TextField("Book title (optional)", text: $bookTitle)
+                    if let activeProfileID {
+                        StoryTimeBookPicker(profileID: activeProfileID, title: $bookTitle)
+                            .id(activeProfileID)
                     }
                 }
             }
@@ -1826,7 +1836,7 @@ struct EventEditorView: View {
             && linksDigestiveConcern ? true : nil
         event.stoolColor = nil
         event.stoolTexture = nil
-        event.bookTitle = nil
+        event.bookTitle = type == .activity && activityType == .storyTime ? bookTitle.nilIfBlank : nil
         event.medicineName = (type == .medicine || type == .vaccine) ? medicineName.nilIfBlank : nil
         event.dose = type == .medicine && dose > 0 ? dose : nil
         if type == .medicine, dose > 0 {

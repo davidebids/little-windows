@@ -92,6 +92,7 @@ private struct BackupEnvelope: Codable {
     var medicationRefillTasks: [MedicationRefillTaskDTO]?
     var medicationDoseRecords: [MedicationDoseRecordDTO]?
     var medicationSupplyLogs: [MedicationSupplyLogDTO]?
+    var books: [BookRecord]?
 }
 
 private struct CaregiverIdentityDTO: Codable {
@@ -1088,7 +1089,7 @@ enum CareDataExportProfileScope: Equatable {
 }
 
 enum DataExportImportService {
-    private static let currentBackupVersion = 30
+    private static let currentBackupVersion = 31
     private static let recoveryBackupLimit = 3
 
     static func exportData(
@@ -2190,7 +2191,8 @@ enum DataExportImportService {
             medicationReconciliations: medicationReconciliations,
             medicationRefillTasks: medicationRefillTasks,
             medicationDoseRecords: medicationDoseRecords,
-            medicationSupplyLogs: medicationSupplyLogs
+            medicationSupplyLogs: medicationSupplyLogs,
+            books: try context.fetch(FetchDescriptor<BookEntry>()).compactMap { $0.record }
         )
         if profileScope == .familyShared {
             let sharedProfileIDs = Set(
@@ -2282,6 +2284,7 @@ enum DataExportImportService {
             envelope.medicationRefillTasks = envelope.medicationRefillTasks?.filter { $0.profileID.map(sharedProfileIDs.contains) == true }
             envelope.medicationDoseRecords = envelope.medicationDoseRecords?.filter { $0.profileID.map(sharedProfileIDs.contains) == true }
             envelope.medicationSupplyLogs = envelope.medicationSupplyLogs?.filter { $0.profileID.map(sharedProfileIDs.contains) == true }
+            envelope.books = envelope.books?.filter { sharedProfileIDs.contains($0.profileID) }
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -2321,6 +2324,10 @@ enum DataExportImportService {
             } else {
                 preservedProfileIDs = []
             }
+            let existingIDs = Set(try context.fetch(FetchDescriptor<CareProfile>()).map(\.id))
+            let replacedIDs = preservePrivateProfiles
+                ? existingIDs.subtracting(preservedProfileIDs).subtracting(envelope.profiles.map(\.id))
+                : existingIDs
             excludeProfileData(preservedProfileIDs, from: &envelope)
             try deleteAll(
                 context: context,
@@ -2822,6 +2829,9 @@ enum DataExportImportService {
                 careEventID: value.careEventID,
                 updatedAt: value.updatedAt
             ))
+        }
+        for book in envelope.books ?? [] {
+            context.insert(BookEntry(book))
         }
         for value in envelope.medicationSupplyLogs ?? [] {
             guard let profileID = value.profileID ?? fallbackProfileID else { continue }
@@ -3487,6 +3497,7 @@ enum DataExportImportService {
                 saveChanges: false
             )
             try context.save()
+            for id in replacedIDs { BookScanStore.discard(profileID: id) }
             if let caregiverIdentity = envelope.caregiverIdentity {
                 CaregiverIdentityService.restoreIdentityIfMissing(
                     currentName: caregiverIdentity.currentName,
@@ -3600,6 +3611,7 @@ enum DataExportImportService {
         }
         try deleteAll(PredictionFactor.self, context: context)
         try deleteAllProfileScoped(MedicationSupplyLog.self, context: context, preservingProfileIDs: preservingProfileIDs)
+        try deleteAllProfileScoped(BookEntry.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(MedicationDoseRecord.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(MedicationPlanRevision.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(MedicationReconciliation.self, context: context, preservingProfileIDs: preservingProfileIDs)
@@ -3613,10 +3625,14 @@ enum DataExportImportService {
         try deleteAllProfileScoped(MilestoneEntry.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(AgeGuideReadState.self, context: context, preservingProfileIDs: preservingProfileIDs)
         try deleteAllProfileScoped(PuppyStageGuideReadState.self, context: context, preservingProfileIDs: preservingProfileIDs)
+        let removedIDs = saveChanges
+            ? Set(try context.fetch(FetchDescriptor<CareProfile>()).map(\.id)).subtracting(preservingProfileIDs)
+            : []
         try deleteAll(CareProfile.self, context: context) { !preservingProfileIDs.contains($0.id) }
         guard saveChanges else { return }
         do {
             try context.save()
+            for id in removedIDs { BookScanStore.discard(profileID: id) }
             if recordLocalSave {
                 PersistenceService.recordLocalSave()
             }
@@ -3792,6 +3808,7 @@ enum DataExportImportService {
         envelope.medicationSupplyLogs = envelope.medicationSupplyLogs?.filter {
             $0.profileID.map(excludedProfileIDs.contains) != true
         }
+        envelope.books = envelope.books?.filter { !excludedProfileIDs.contains($0.profileID) }
     }
 
     @MainActor
@@ -3929,12 +3946,18 @@ enum DataExportImportService {
 
         for key in collectionKeys {
             let baseRecords = recordsByID(baseObject?[key])
-            let localRecords = recordsByID(localObject[key])
-            let remoteRecords = recordsByID(remoteObject[key])
+            // A pre-library snapshot cannot express a book deletion.
+            let localRecords = key == "books" && localObject[key] == nil && intValue(localObject["version"]) < 31
+                ? baseRecords : recordsByID(localObject[key])
+            let remoteRecords = key == "books" && remoteObject[key] == nil && intValue(remoteObject["version"]) < 31
+                ? baseRecords : recordsByID(remoteObject[key])
             let allIDs = Set(baseRecords.keys)
                 .union(localRecords.keys)
                 .union(remoteRecords.keys)
             let values = allIDs.compactMap { id -> [String: Any]? in
+                if key == "books", let local = localRecords[id], let remote = remoteRecords[id] {
+                    return mergedBook(base: baseRecords[id], local: local, remote: remote)
+                }
                 if key == "medicationRefillTasks" {
                     return mergedMedicationRefillTask(
                         base: baseRecords[id],
@@ -3954,6 +3977,13 @@ enum DataExportImportService {
             }
             .sorted { stringValue($0["id"]) < stringValue($1["id"]) }
             merged[key] = values
+        }
+
+        // A device can scan a book offline while another removes the shared profile.
+        // Do not reintroduce that profile’s data or invalidate the entire sync envelope.
+        if let profiles = merged["profiles"] as? [[String: Any]], let books = merged["books"] as? [[String: Any]] {
+            let ids = Set(profiles.compactMap { $0["id"] as? String })
+            merged["books"] = books.filter { ids.contains(stringValue($0["profileID"])) }
         }
 
         normalizeMedicationRegimenActivity(in: &merged)
@@ -4299,6 +4329,14 @@ enum DataExportImportService {
                     .map { (profile.id, $0) }
             }
         )
+        let books = envelope.books ?? []
+        guard Set(books.map(\.id)).count == books.count,
+              books.allSatisfy({ book in
+                  let type = profileTypesByID[book.profileID]
+                  return (type == .child || type == .adult) && book.isValid
+              }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let sleepConditionsAreValid = envelope.events.allSatisfy { event in
             guard let data = event.sleepConditionsData else { return true }
             guard EventType.normalized(rawValue: event.typeRawValue) == .sleep,
@@ -5043,6 +5081,41 @@ enum DataExportImportService {
                 return !sourceKey.hasPrefix(refillPrefix) || openSourceKeys.contains(sourceKey)
             }
         }
+    }
+
+    /// Keep independent changes such as receiving a wish and adding a location.
+    /// The newer edit wins a field conflict. ISO dates have second precision, so
+    /// simultaneous saves need a stable tie-break independent of device order.
+    private static func mergedBook(
+        base: [String: Any]?,
+        local: [String: Any],
+        remote: [String: Any]
+    ) -> [String: Any] {
+        if recordsEqual(local, remote) { return local }
+        if let base {
+            if recordsEqual(local, base) { return remote }
+            if recordsEqual(remote, base) { return local }
+        }
+        let localDate = recordDate(local)
+        let remoteDate = recordDate(remote)
+        let preferLocal: Bool
+        if localDate == remoteDate {
+            let a = (try? JSONSerialization.data(withJSONObject: local, options: .sortedKeys)) ?? Data()
+            let b = (try? JSONSerialization.data(withJSONObject: remote, options: .sortedKeys)) ?? Data()
+            preferLocal = a.lexicographicallyPrecedes(b)
+        } else {
+            preferLocal = localDate > remoteDate
+        }
+        var result = preferLocal ? local : remote
+        guard let base, stringValue(local["profileID"]) == stringValue(remote["profileID"]),
+              stringValue(base["profileID"]) == stringValue(local["profileID"]) else { return result }
+        let other = preferLocal ? remote : local
+        for key in ["title", "author", "isbn", "series", "format", "language", "location", "notes",
+                    "shelf", "quantity", "favorite", "cover"] {
+            let before = (base[key] as? NSObject) ?? NSNull()
+            if before.isEqual(result[key] ?? NSNull()) { result[key] = other[key] }
+        }
+        return result
     }
 
     private static func mergedMedicationRefillTask(

@@ -4587,12 +4587,13 @@ private struct SleepMiniPlanTimelineRow: View {
     }
 }
 
-private struct QuickActionButtonLabel: View {
+struct QuickActionButtonLabel: View {
     var title: String
     var detail: String? = nil
     var subtitle: String? = nil
     var icon: String
     var color: Color
+    var minimumHeight: CGFloat = 84
 
     var body: some View {
         VStack(spacing: 6) {
@@ -4622,7 +4623,7 @@ private struct QuickActionButtonLabel: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 84, alignment: .top)
+        .frame(minHeight: minimumHeight, alignment: .top)
         .contentShape(Rectangle())
     }
 }
