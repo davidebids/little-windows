@@ -122,10 +122,6 @@ struct BookRecord: Codable, Identifiable, Equatable {
         }
         return result
     }
-
-    var wishlistLine: String {
-        [title, author, format, language, isbn].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
 }
 
 /// A same-title match can be a different binding, translation, or a title-only wish.

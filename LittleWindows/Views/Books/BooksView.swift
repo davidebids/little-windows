@@ -1279,58 +1279,6 @@ private struct BookSearch: View {
     }
 }
 
-private struct WishlistShare: View {
-    @Environment(\.dismiss) private var dismiss
-    @Query private var entries: [BookEntry]
-    @State private var selection = Set<UUID>()
-
-    init(profileID: UUID) {
-        let shelf = BookShelf.wishlist.rawValue
-        _entries = Query(filter: #Predicate<BookEntry> { $0.profileID == profileID && $0.shelfRaw == shelf }, sort: \.title)
-    }
-
-    var body: some View {
-        let wishes = entries.compactMap(\.summary)
-        let selected = wishes.filter { selection.contains($0.id) }
-        let preview = selected.map(\.wishlistLine).joined(separator: "\n\n")
-        List {
-            Section {
-                Button(selected.count == wishes.count ? "Deselect all" : "Select all") {
-                    selection = selected.count == wishes.count ? [] : Set(wishes.map(\.id))
-                }.disabled(wishes.isEmpty)
-                ForEach(wishes) { book in
-                    Button {
-                        if !selection.insert(book.id).inserted { selection.remove(book.id) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: selection.contains(book.id) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(selection.contains(book.id) ? AppTheme.accent : Color.secondary)
-                            BookTile(book: entries.first(where: { $0.id == book.id })?.record ?? book)
-                        }
-                    }.buttonStyle(.plain).accessibilityAddTraits(selection.contains(book.id) ? .isSelected : [])
-                }
-            } header: {
-                AppSectionHeader(title: "Choose books", subtitle: "\(selected.count) selected")
-            } footer: {
-                Text("This sends a static list. Recipients get no profile access or future updates.")
-            }
-            if !preview.isEmpty {
-                Section { Text(preview).font(.subheadline) } header: { AppSectionHeader(title: "Preview") }
-            }
-        }
-        .bookListStyle()
-        .safeAreaInset(edge: .bottom) {
-            if !preview.isEmpty {
-                ShareLink(item: preview) {
-                    Label("Share list (\(selected.count))", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).tint(AppTheme.accent).controlSize(.large).padding().background(.bar)
-            }
-        }
-        .navigationTitle("Share wishlist")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-    }
-}
-
 /// Story Time stores the title at the time of reading, so later edits or
 /// removals from a shelf never rewrite the child's history.
 struct StoryTimeBookPicker: View {

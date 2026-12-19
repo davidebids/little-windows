@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PDFKit
 import SwiftData
 import XCTest
 @testable import LittleWindows
@@ -125,8 +126,33 @@ final class BookLibraryTests: XCTestCase {
         XCTAssertTrue(value.matches("0-306-40615-2"))
         XCTAssertTrue(value.matches("study"))
         XCTAssertFalse(value.matches("ocean"))
-        XCTAssertEqual(value.wishlistLine, "Café · Sample Author · Board book · French · 9780306406157")
+        let document = WishlistDocument(items: [.init(value)])
+        XCTAssertEqual(document.message, "📚 Book Wishlist · 1 book\n\n1. Café\nby Sample Author\nBoard book · French\nISBN 9780306406157")
         XCTAssertEqual(value.titleKey, BookRecord(profileID: value.profileID, title: "CAFE!").titleKey)
+    }
+
+    @MainActor
+    func testWishlistFormatsSeparateBooksAndPaginateWithoutPrivateFields() throws {
+        let profile = UUID()
+        let items = (1...6).map { number in
+            WishlistDocument.Item(BookRecord(profileID: profile, title: "  Story  \n \(number) ", author: "  ",
+                                              location: "Private location", notes: "Personal note", shelf: .wishlist))
+        }
+        XCTAssertEqual(WishlistDocument(items: []).message, "")
+        let short = WishlistDocument(items: Array(items.prefix(2)))
+        XCTAssertEqual(short.message, "📚 Book Wishlist · 2 books\n\n1. Story 1\n\n2. Story 2")
+        let file = WishlistDocument(items: items).renderPDF()
+        let document = try XCTUnwrap(PDFDocument(data: file.data))
+        XCTAssertEqual(document.pageCount, 2)
+        let text = try XCTUnwrap(document.string)
+        XCTAssertEqual(document.page(at: 0)?.bounds(for: .mediaBox), CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertTrue(text.contains("Book Wishlist / continued"))
+        XCTAssertTrue(text.contains("Little Windows book wishlist | Page 2"))
+        XCTAssertTrue(text.contains("Story 1"))
+        XCTAssertTrue(text.contains("Story 6"))
+        XCTAssertFalse(text.contains("Private location"))
+        XCTAssertFalse(text.contains("Personal note"))
+        XCTAssertFalse(text.contains(profile.uuidString))
     }
 
     func testStackDefersTitleMatchesAndExistingISBNsToIndividualReview() {
