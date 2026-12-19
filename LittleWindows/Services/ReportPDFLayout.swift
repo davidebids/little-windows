@@ -52,16 +52,20 @@ final class ReportPDFLayout {
 
     func space(_ amount: CGFloat) { y += amount }
 
+    func brandLogo(in iconRect: CGRect) {
+        if let logo = UIImage(named: "BrandLogo") {
+            context.cgContext.saveGState()
+            UIBezierPath(roundedRect: iconRect, cornerRadius: iconRect.width / 4).addClip()
+            logo.draw(in: iconRect)
+            context.cgContext.restoreGState()
+        }
+    }
+
     func brandHeader(subtitle: String) {
         let rect = CGRect(x: margin, y: y, width: width, height: 86)
         card(rect, fill: Theme.lavender, radius: 18)
         let iconRect = CGRect(x: rect.minX + 16, y: rect.minY + 22, width: 48, height: 48)
-        if let logo = UIImage(named: "BrandLogo") {
-            context.cgContext.saveGState()
-            UIBezierPath(roundedRect: iconRect, cornerRadius: 12).addClip()
-            logo.draw(in: iconRect)
-            context.cgContext.restoreGState()
-        }
+        brandLogo(in: iconRect)
         let x = rect.minX + 78
         fixed("Little Windows", rect: CGRect(x: x, y: rect.minY + 18, width: width - 96, height: 18),
               font: font(12, bold: true), color: Theme.accent)

@@ -196,7 +196,7 @@ private struct BookLibraryContent: View {
                 case .manual:
                     BookEditorForm(value: BookRecord(profileID: profile.id, shelf: shelf), existing: false,
                                    fromCatalog: false, index: library.editorIndex, saved: nil, focusTitle: true)
-                case .share: WishlistShare(profileID: profile.id)
+                case .share: WishlistShare(profile: profile)
                 case .duplicates: BookDuplicateReview(profileID: profile.id)
                 case .transfer: BookTransfer(profile: profile, shelf: shelf)
                 }
